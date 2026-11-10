@@ -1,0 +1,155 @@
+THE FOLLOW-UP DESK
+Collections follow-up, built for small lenders
+
+hello@thefollowupdesk.com
++1 (415) 555-0142
+Mon-Fri, 9am-5pm Pacific. We work remotely with lenders
+across the US and Canada.
+
+===============================================================
+ABOUT US
+===============================================================
+
+We are a small team. We do one job: set up the daily follow-up
+on delinquent loans, and make it run on its own.
+
+Our customers are collections teams at small lenders, usually
+two to eight people. They are chasing the book from a
+spreadsheet and from memory.
+
+You can guess the rest, because you live it. A promised date
+slips because nothing reminds anyone. The total still to be
+collected is never on one screen. And the borrower who shouts
+loudest gets the call, not the one who owes the most.
+
+We fix that with three plain pieces: a short call form, one
+board that keeps who to chase and the money owed at the top,
+and a weekly note that sends itself. No new system for your
+team to learn. Up and running in days.
+
+===============================================================
+20 QUESTIONS CUSTOMERS ASK US BEFORE BUYING
+===============================================================
+
+1. What do you actually set up?
+   Three things. A short form your team fills in after each
+   call. One board with every open case and the money owed at
+   the top. A weekly note that goes out by itself. We build
+   all three, test them on your real cases, and hand them over.
+
+2. What is on the board?
+   Every case still open, biggest amount first. Who to chase,
+   how many days behind, what was promised, and when. The total
+   still to be collected sits at the top in one number.
+
+3. What is in the call form?
+   Six fields: borrower, days behind, amount owed, what they
+   said, what they promised, and the promised date. It takes
+   under a minute, on a phone or a laptop.
+
+4. What is the weekly note?
+   A short email every Monday at 7am. What came in last week,
+   what was promised, what slipped, and the five biggest cases
+   to call this week. Nobody has to write it.
+
+5. Do we have to stop using our spreadsheet?
+   No. We start from it, clean it, and load it onto the board.
+   Most teams stop opening it after a week or two, because the
+   board answers the question faster.
+
+6. What tools does it run on?
+   Google Sheets or Excel for the data, the form and the board
+   on top, and email for the weekly note. Slack or WhatsApp if
+   your team already lives there.
+
+7. Can it connect to our loan system?
+   If it can export a file or has an API, yes. Most small
+   lenders send a daily export and we automate the import. We
+   check this on the first call, before you pay anything.
+
+8. How much does it cost?
+   $1,000 one-time setup, then $400 a month. That is the whole
+   price. No per-seat charge, no surprise invoices.
+
+9. What is in the $1,000 setup?
+   The form, the board, the weekly note, loading your current
+   book, cleaning it, testing on live cases, and the team
+   walkthrough. Everything up to the day you go live.
+
+10. What does $400 a month cover?
+    Running all three pieces, the weekly note going out every
+    week, small changes to fields or sorting, and support by
+    email or phone in business hours.
+
+11. Does it cost more if more people use it?
+    No. Your whole collections team can use it, up to fifteen
+    people, on the same $400 a month.
+
+12. Is there a contract?
+    No. Month to month. Cancel any time with 30 days' notice.
+
+13. How long before we are live?
+    Five business days from the day we have your data. Most
+    teams are chasing from the board in week two.
+
+14. How do we start?
+    Book a 20-minute call. We look at your current sheet,
+    confirm it is a fit, and send a one-page plan with dates.
+    You say yes, we build.
+
+15. What do you need from us?
+    A copy of your sheet, the names of your team, and one
+    person who can answer questions for 30 minutes on day one
+    and again on day five. That is all.
+
+16. What happens after we pay?
+    Same day: your start date and a short checklist. Day one:
+    we load your book. Day three: you test the form. Day five:
+    we go live and train the team. The first weekly note goes
+    out the Monday after.
+
+17. Do you train the team?
+    Yes. A 30-minute session on go-live day, a one-page guide,
+    and a recording you can send to anyone who joins later.
+
+18. Our data is a mess. Is that a problem?
+    It is normal. Duplicate names, blank amounts, dates in the
+    wrong format. We clean what we can and list every case we
+    cannot fix, so your team decides, not us.
+
+19. Is our borrower data safe?
+    Only the people you name get in. Everyone has their own
+    login. We keep your data in your own accounts and never
+    copy it anywhere else. We sign your data agreement first.
+
+20. What if it isn't working for us?
+    Tell us. We fix what we can in the first month. If it
+    still is not right, cancel with 30 days' notice and we
+    hand your data back as a clean spreadsheet. No exit fee.
+
+===============================================================
+GUESSES I MADE (please check before this goes out)
+===============================================================
+
+- Name "The Follow-Up Desk" and the line under it. You did
+  not give a business name.
+- Email hello@thefollowupdesk.com and phone +1 (415) 555-0142.
+  The phone is a reserved 555 number, so it cannot ring.
+- Area served: small lenders across the US and Canada, remote
+  only, no on-site visits.
+- Team size: two to eight collectors, up to fifteen users on
+  one plan.
+- Timings: 20-minute first call, five business days to live,
+  weekly note Monday 7am, support Mon-Fri 9am-5pm Pacific.
+- The setup fee includes loading, cleaning and training. Your
+  price did not say what was in it.
+- The monthly fee covers small changes. Anything large would
+  be quoted separately.
+- Payment: setup fee before the build starts, monthly fee on
+  the same date each month. Payment terms were not given.
+- No contract, 30 days' notice to cancel, data returned as a
+  spreadsheet, no exit fee.
+- Tools assumed: Google Sheets or Excel, email, optional
+  Slack or WhatsApp.
+- Loan system connection assumed possible by export or API,
+  checked case by case.
