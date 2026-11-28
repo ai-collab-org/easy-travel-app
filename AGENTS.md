@@ -1,4 +1,4 @@
-# FWAI harness: operating instructions for your AI agent
+# Harness: operating instructions for your AI agent
 
 These instructions go in the root of every project you build during the hackathon. Kilo Code reads
 `AGENTS.md` automatically. They turn DeepSeek from a model that writes code into an agent that
