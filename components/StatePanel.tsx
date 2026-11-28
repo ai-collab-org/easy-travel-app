@@ -1,62 +1,49 @@
-"use client";
-
-import { BOARD_STATE_COPY, type BoardState } from "@/lib/board";
-import { RefreshIcon } from "./Icons";
-
-type StatePanelProps = {
-  state: Exclude<BoardState, "ready">;
-  missing?: string[];
-  detail?: string;
-  onRetry?: () => void;
-};
+import type { ScreenState } from "@/lib/screen";
 
 export default function StatePanel({
   state,
-  missing,
-  detail,
-  onRetry,
-}: StatePanelProps) {
-  const copy = BOARD_STATE_COPY[state];
+}: {
+  state: Exclude<ScreenState, { kind: "ready" }>;
+}) {
+  if (state.kind === "missing-setting") {
+    return (
+      <div className="state state-missing" role="status">
+        <p className="eyebrow">Configuration needed</p>
+        <h2 className="state-title">A setting is missing</h2>
+        <p className="state-body">
+          The app cannot reach Supabase because this value is not set. Add it to
+          <code> .env.local</code> and restart the server.
+        </p>
+        <code className="state-code">{state.setting}</code>
+      </div>
+    );
+  }
+
+  if (state.kind === "supabase-error") {
+    return (
+      <div className="state state-error" role="alert">
+        <p className="eyebrow">Supabase error</p>
+        <h2 className="state-title">The call to Supabase failed</h2>
+        <p className="state-body">
+          The URL and key are set, but the plans table did not answer. The page is
+          working; the data call is not.
+        </p>
+        <code className="state-code">{state.message}</code>
+        <a className="btn btn-ghost" href="/">
+          Try again
+        </a>
+      </div>
+    );
+  }
 
   return (
-    <main className="state-wrap">
-      <section
-        className={`state-card${state === "error" ? " is-error" : ""}`}
-        aria-live="polite"
-      >
-        <p className="state-eyebrow">{copy.eyebrow}</p>
-        <h1 className="state-title">{copy.title}</h1>
-        <p className="state-body">{copy.body}</p>
-
-        {state === "missing_config" && missing && missing.length > 0 && (
-          <div className="state-code">
-            {missing.map((name) => (
-              <div key={name}>{name}</div>
-            ))}
-          </div>
-        )}
-
-        {state === "error" && detail && <div className="state-code">{detail}</div>}
-
-        {state === "loading" && (
-          <div className="state-code">Reaching Supabase…</div>
-        )}
-
-        <div className="state-actions">
-          {state === "error" && onRetry && (
-            <button type="button" className="btn btn-primary" onClick={onRetry}>
-              <RefreshIcon />
-              Try again
-            </button>
-          )}
-          {state === "empty" && onRetry && (
-            <button type="button" className="btn btn-outline" onClick={onRetry}>
-              <RefreshIcon />
-              Refresh the book
-            </button>
-          )}
-        </div>
-      </section>
-    </main>
+    <div className="state state-empty" role="status">
+      <p className="eyebrow">Connected</p>
+      <h2 className="state-title">The table is empty</h2>
+      <p className="state-body">
+        Supabase answered, and there are no plans yet. Build one below and it
+        will stay here when you refresh.
+      </p>
+    </div>
   );
 }

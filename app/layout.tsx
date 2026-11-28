@@ -1,25 +1,23 @@
 import type { Metadata } from "next";
-import { Manrope, Space_Grotesk } from "next/font/google";
+import { Fraunces, Public_Sans } from "next/font/google";
 import "./globals.css";
 
-const display = Space_Grotesk({
+const display = Fraunces({
   subsets: ["latin"],
-  weight: ["500", "600", "700"],
   variable: "--font-display",
   display: "swap",
 });
 
-const body = Manrope({
+const body = Public_Sans({
   subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
   variable: "--font-body",
   display: "swap",
 });
 
 export const metadata: Metadata = {
-  title: "Chaseboard — loan follow-up",
+  title: "Easy Travel — AI itinerary",
   description:
-    "One board for the loans the team is chasing: days behind, money owed, who called last, and the ones going quiet.",
+    "Pick a place and dates, get a day-by-day travel itinerary, and download it as an Excel file.",
 };
 
 export default function RootLayout({

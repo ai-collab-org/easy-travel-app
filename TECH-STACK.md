@@ -1,312 +1,384 @@
-# Tech Stack — Loan Follow-Up Board
+# TECH-STACK — Easy Travel AI Agent App
 
-**Status: DRAFT**
-**Inputs:** `PRD.md` (what we build, for whom) + the stated scale: **100 users**.
+**Status:** DRAFT, v1 · Written 26 November 2026 · Inputs: `PRD.md` (Rev 5, all questions decided) and **100 users**.
 
-This document answers one question only: **what do we build it with, and why that?** Every choice below is paired with the constraint that forced it. Where a choice is only a preference, it is not in this document.
+This document answers one question: **what do we build it with, and why that?** Every choice below is paired with the PRD constraint that forced it. Where a choice is only a preference, it is labelled as one and it is not in the stack.
 
-**Sources checked at write time:** Supabase pricing and auth rate limits (`supabase.com/pricing`, `supabase.com/docs/guides/auth/rate-limits`), Cloudflare Pages limits (`developers.cloudflare.com/pages/platform/limits`), Vercel pricing (`vercel.com/pricing`). Numbers quoted are from those pages on 10 Nov 2026.
+> **Amendment, 26 Nov 2026 (after the build instruction).** Plans are now stored in Supabase and read with the publishable browser key. This supersedes §3.5's service-role-only access and §3.6/§3.7's "nothing stored". One table, `plans`; RLS on; anon select/insert/update/delete; grants in the same migration. There is still no auth, so anyone with the project URL and that publishable key can read, insert, update and delete every saved plan. The model key, if added later, stays server-side. With no model key configured, the app falls back to a clearly labelled built-in sample — the model path is implemented but has not been run.
+
+> **The weather collision is resolved by the revised Q7.** The free weather source forecasts **16 days**; the PRD allows trips starting up to **two years** out. Under the revised Q7 the app no longer refuses those trips: it generates the plan and marks the days without live weather as unavailable. §7.1 describes the behaviour and the three rules that keep the gap honest. **No paid weather plan is needed for the PRD as written.**
+
+**Verified or not.** Every vendor limit quoted here was read from the vendor's own page on 26 Nov 2026 and the page is named in §9. Anything I could not verify is marked `UNVERIFIED`.
 
 ---
 
-## 0. The number that decides everything: 100 users
+## 0. The scale, in one line
 
-Design for what 100 users actually produce, not for a hypothetical million. The working estimates:
+100 users, roughly 3 plans each, is **~300 generations a month** — a few thousand weather calls, a few hundred file downloads, and a database that holds one small table. Every hard limit on the free tiers is one to three orders of magnitude away from that number. **Nothing about 100 users forces a paid plan.** What forces a paid plan is a licence term, a retention limit, or a feature the free tier does not cover — and §5 names each one.
 
-| Quantity | Estimate | Why |
+The stack that follows is therefore chosen for the cheapest thing that works, not for headroom.
+
+---
+
+## 1. The constraints that decide the stack
+
+| # | Constraint (from the PRD) | What it rules out |
 |---|---|---|
-| Named users | 100 | Stated scale |
-| Peak concurrent users | ~20 | Collections work is daytime, phone-bound |
-| Active loans on the board | 5,000 | A small lender's book; validate against **PRD Q15** |
-| Call logs per day | ~1,500 | 100 users × ~15 logged calls a day |
-| Call logs retained, 3 years | ~1.2M rows | Append-only history |
-| Database size after 3 years | < 250 MB (estimate) | ~1 KB per log plus indexes |
-| Real-time events per day | ~1,500 | One per logged outcome |
-| Initial page payload | ~300 KB (estimate) | SPA bundle + board data |
-
-Conclusions that fall out of this table:
-
-- Storage is not a problem. 250 MB against Supabase Free's 500 MB ceiling means the database will not force an upgrade for years.
-- **Events are the real currency.** 1,500 outcome events a day is trivial. Broadcast each event to all 100 users and it is 4.5M messages a month against a 2M free quota. Broadcast only to the ~20 users actually online and it is ~0.9M a month. The free tier survives only if the real-time channel is scoped to live sessions, not every row sent to everyone.
-- **Egress, not storage, is the first usage quota you can plausibly hit.** 300 KB × 100 users × 3 sessions a day is ~2.7 GB a month against 5 GB. A chatty polling loop or a saved-offline cache pushes it over.
-
-This is the whole point of the exercise: at 100 users the constraints are about discipline (how many messages, how much data moved), not about capacity.
+| C1 | **100 users**, not "web scale" | Queues, Redis, read replicas, a worker fleet, Kubernetes, CDN tuning, multi-region |
+| C2 | **One screen. No accounts. Nothing stored** (Q1, Q4) | Authentication, user tables, sessions, file storage, a saved-plans table |
+| C3 | **One live lookup: weather** (Q2) | A second integration, an API gateway, an aggregation layer |
+| C4 | **Structured plan**: per day, hotel name/area/band, meals, travel time, one USD figure, prose (Q5, Q8) | A free-text prompt with no schema — the output must be machine-checked |
+| C5 | **≤ 1 month, one destination** (Q5, Q6, Q9) | Streaming, background jobs, pagination, chunked generation |
+| C6 | **Download as an Excel file** (Q4) | Object storage — the file is built in memory and returned |
+| C7 | **One Supabase project only** (your brief) | A dev project, a staging project, branching |
+| C8 | **Free tier until proven otherwise** | Anything whose free tier is a 14-day trial |
 
 ---
 
-## 1. Stack at a glance
-
-| Layer | MVP (free) | Production (paid) | How it changes |
-|---|---|---|---|
-| Database | Supabase Postgres (Free) | Supabase Postgres (Pro) | Config / billing — same engine, same schema |
-| Auth | Supabase Auth, email + password, invite-only | Same, optionally magic link via custom SMTP | Config + small UI change — not a rewrite |
-| Frontend | React + TypeScript + Vite SPA | Same | No change |
-| UI | Tailwind CSS + shadcn/ui (Radix) | Same | No change |
-| Hosting | Cloudflare Pages (Free) | Cloudflare Pages (Free, or Pro for build concurrency) | Config / billing |
-| Server functions | Postgres functions called over RPC | Same | No change |
-| Real-time | Supabase Realtime, Postgres Changes on `loans` | Same, moved to Broadcast only if message volume demands | Moderate (trigger + channel) — not a rewrite |
-| Backups | Nightly logical dump to object storage (Free has none) | Supabase Pro daily backups | Config — and this is the reason to go Pro |
-| CI / migrations | GitHub Actions + Supabase CLI | Same | No change |
-
-The shape is deliberately boring: **one database that is also the backend, one static frontend, one host.** No separate app server, no container platform, no queue, no cache tier, no search cluster. Each of those would be a second free-tier clock and a second thing to operate for 100 users.
-
----
-
-## 2. The layers
-
-### 2.1 Database — Supabase Postgres
-
-**Choice:** A single Supabase Postgres project is the system of record: loans, call logs, stages, users, totals, and access rules.
-
-**Constraint that forced it:** The PRD demands (a) money held exactly, (b) a total that must reconcile to the rows at all times, (c) an atomic "log outcome + move stage + settle" operation, (d) per-person access to notes, and (e) "the moment" updates across users. All five want one transactional relational store with strong typing, SQL aggregates, row-level security, and change events. Postgres gives all five; nothing else on a free tier gives all five in one place.
-
-**Rejected, and why:**
-- **SQLite / a local file** — no shared multi-user access, no row-level security, no real-time. Fails the first requirement.
-- **Firestore / Firebase** — no SQL aggregates or multi-row transactions that match the mental model of a financial total; vendor-specific query model; leaving it is a rewrite. The total must be computed from rows in one place, and SQL is the honest place.
-- **MongoDB** — documents fit notes, not money, stages and audit history. Aggregation pipelines for a simple sum are ceremony.
-- **A separately hosted Postgres (RDS, Neon, Railway) plus separate auth and real-time vendors** — three vendors, three free tiers, three sets of limits, for 100 users. Supabase bundles the four services into one project, which is precisely what the "one project" rule asks for.
-- **A data warehouse / analytical store** — there is no analytics requirement. The live total is an operational number, not a report.
-
-**MVP vs production:** identical engine and schema. Supabase Free → Pro is a billing change, not a migration. The only production database changes are backups (2.8) and, if ever needed, a larger compute size (a slider).
-
-**What the schema must get right now** (because these are the expensive-to-change parts — see section 7):
-- Money as `numeric(12,2)`, **never** floating point, with a single currency code. Sums computed in SQL, never in the browser.
-- `loans` holds borrower name, loan reference, phone, amount owed, due date, stage, last contact time, last caller, settled time.
-- `call_logs` is **append-only**: caller, outcome, note, promised date, stage before, stage after, timestamp. No updates, no deletes by callers; corrections are new rows. This is the audit trail and the answer to "what was said."
-- A `stage_transitions` table holds the allowed from→outcome→to rules as **data, not code**, because PRD **Q6/Q7** are unanswered and will change. Answering the client's stage question becomes a data change, not a deploy.
-- `is_quiet` is derived from `last_contact_at` (null = never called = quiet). `days_behind` is derived from `due_date`. Derived values are computed in a view so they cannot go stale.
+## 2. The architecture, in one picture
 
 ```mermaid
-erDiagram
-  profiles ||--o{ call_logs : "writes"
-  loans ||--o{ call_logs : "history"
-  loans {
-    uuid id PK
-    text borrower_name
-    text loan_reference
-    text phone
-    numeric amount_owed
-    date due_date
-    stage stage
-    timestamptz last_contact_at
-    uuid last_caller_id FK
-    timestamptz settled_at
-  }
-  call_logs {
-    uuid id PK
-    uuid loan_id FK
-    uuid caller_id FK
-    outcome outcome
-    text note
-    date promised_date
-    stage stage_from
-    stage stage_to
-    timestamptz created_at
-  }
-  stage_transitions {
-    stage from_stage
-    outcome outcome
-    stage to_stage
-  }
-  profiles {
-    uuid id PK
-    text full_name
-    text role
-  }
+flowchart LR
+  B[Browser<br/>one screen] -->|GET /api/locations?q=| N[Next.js on Vercel]
+  B -->|POST /api/itinerary| N
+  B -->|POST /api/export| N
+  N -->|cache + rate limit| S[(Supabase<br/>Postgres)]
+  N -->|geocode + weather| W[Open-Meteo]
+  N -->|one structured call| M[Model provider]
+  N -->|.xlsx bytes| B
 ```
 
-**Named views:** `board_loans` (active loans + days behind + quiet flag + last note) and `board_summary` (total outstanding, active count, quiet count). One source for the headline number, so the board and the total can never disagree.
+Three endpoints, no database reads from the browser, no server state:
+
+1. `GET /api/locations?q=` — type-ahead. Geocodes the query, caches the result, returns up to 8 places with name, region, country, coordinates and timezone.
+2. `POST /api/itinerary` — validates the form, fetches weather for the days inside the forecast window, builds the prompt, calls the model once, validates the JSON against a schema, runs the label check, returns the plan. Days outside the window come back as `null` and are labelled, not dropped (Q7).
+3. `POST /api/export` — takes the plan JSON the browser already holds, validates it again, and returns an `.xlsx` file. No second model call, nothing stored.
+
+Why three and not one: the type-ahead fires on every keystroke and must be cheap; the itinerary is the expensive, slow call; the export must be deterministic and must not re-generate (Q13 says regenerating replaces the plan, so exporting must never become a hidden regeneration).
 
 ---
 
-### 2.2 Authentication — Supabase Auth, email + password, invite-only
+## 3. Layer by layer
 
-**Choice:** Supabase Auth with email and password, public sign-up disabled, users created by an administrator.
+Each entry is: **choice → the constraint that forced it → what I rejected and why → MVP vs production.**
 
-**Constraint that forced it:** The PRD requires **named users** ("who called last") and per-person access to notes, for a closed internal team of ~100. That needs managed identities and an identity that Row-Level Security can trust — `auth.uid()` — in the same project as the data. Supabase Auth provides it with 50,000 MAU included on Free; 100 users is 0.2% of that.
+### 3.1 Frontend framework — Next.js (App Router) + TypeScript
 
-**The specific trap avoided:** Supabase's built-in email sender allows **2 emails per hour** per project. Magic links and password resets for 100 people would hit that immediately. So the MVP uses password auth, which sends no email after accounts exist, and account creation happens in the admin context. Magic links become viable later by attaching a custom SMTP provider (free tiers exist, e.g. 3k emails/month), which is a configuration change plus a login-screen change.
+- **Forced by:** C2 (the model key must never reach the browser, so the screen and its three server endpoints should be one deployable), C6 (file generation happens on the server), C8 (Vercel's free tier is built for this).
+- **Rejected:**
+  - **Vite + React SPA** — would need a separate backend for the key and the file; two deploys for one screen.
+  - **Remix / SvelteKit** — same category, same fit; rejected only because the starter repo is already Next.js and there is no reason to pay a migration for no gain.
+  - **Plain server-rendered HTML** — no typed boundary to the model output, and the type-ahead needs client interactivity.
+  - **A native or desktop app** — the PRD's audience opens a link.
+- **TypeScript** is not a preference here: the model's output is untrusted data that must be parsed into a known shape (C4). A typed schema at that boundary is the whole safety mechanism.
+- **MVP → production:** no change.
 
-**Rejected, and why:**
-- **Auth0 / Clerk / WorkOS** — a second vendor and a second bill for 100 internal users, and another identity the database has to trust.
-- **Roll-your-own auth** — password hashing, reset flows, session handling and rate limiting are exactly where security bugs live. Not for a financial tool.
-- **Social login** — collectors are a closed internal group; no consumer onboarding, no benefit.
-- **Magic link at MVP** — correct long-term, blocked now by the 2-emails/hour built-in limit.
+### 3.2 Styling — Tailwind CSS, no component kit
 
-**Access model:** `profiles.role` distinguishes caller from lead. Row-Level Security: every authenticated team member reads the active board; callers write their own logs; correction and loan-metadata rights follow **PRD Q16** (default: append-only corrections, leads may annotate). The service key never touches the browser (AGENTS.md §8).
+- **Forced by:** one screen, mobile-first, and the brand rules in the operating instructions (two fonts, one radius, 44 px targets, 375 px first). A kit would fight those.
+- **Rejected:**
+  - **A component library (MUI, Chakra, shadcn as a dependency)** — generic look, extra bundle, and the screen is a form plus a list; there is nothing to buy.
+  - **CSS-in-JS runtime** — a runtime cost for a single page.
+- **MVP → production:** no change.
 
-**MVP vs production:** password → optional magic link over custom SMTP. Config + small UI change. Not a rewrite.
+### 3.3 Hosting — Vercel, Hobby plan
+
+- **Forced by:** C8 (free), C2 (server endpoints in the same project), and the fact that Hobby's function limit is **300 s** (verified, §9) — far above the ~20–60 s a one-month plan will take.
+- **Rejected:**
+  - **Cloudflare Pages / Workers** — free and fast, but the Node libraries this app needs (`exceljs`, the model SDK) run more reliably on a Node runtime than on the Workers runtime. Not worth the friction to save $0.
+  - **Netlify** — equivalent; no reason to leave the repo's existing deployment path.
+  - **Fly.io / Render / a $5 VPS** — a server to patch, a TLS certificate to renew, a process to keep alive, all to serve 100 users. This is the enterprise instinct in miniature.
+  - **Supabase hosting the frontend** — Supabase does not host a Next.js app.
+- **Region:** create the Supabase project in one region and pin the Vercel function region to the same one (`vercel.json` → `regions`). At 100 users the only latency a human can feel is a cross-region round trip between the function and the database.
+- **MVP → production:** plan upgrade only, no code change (Pro, $20/mo, verified).
+
+### 3.4 Server functions — Next.js route handlers
+
+- **Forced by:** C2 (key isolation), C4 (the model must be called from a server), C6 (bytes built server-side).
+- **Rejected:**
+  - **Supabase Edge Functions** — a second deploy surface, a second place for secrets, and Deno friction with the spreadsheet library. The free allowance (500 k invocations) is generous, but it buys nothing here.
+  - **A separate Node service** — another thing to deploy and monitor.
+  - **Calling the model from the browser** — leaks the key. Not an option.
+- **Limits set in code:** `export const maxDuration = 300` on the itinerary route; a 5 s timeout on weather, 120 s on the model. A weather failure is **not** an error path — it returns null weather and the plan continues (Q7). Only a model failure or an unparseable plan yields the generic message.
+- **MVP → production:** no change.
+
+### 3.5 Database — Supabase Postgres, one project, server-only access
+
+- **Forced by:** C7 (one project), and three things that genuinely need to survive between requests: a geocoding cache, the rate-limit counters, and a minimal error log. The app does **not** need a plans table (Q4).
+- **What is in it — three tables and nothing else:**
+  - `places` — cached geocoding results: name, region, country, lat, lon, timezone. Makes the type-ahead instant after first search and keeps the weather call to one.
+  - `rate_limit` — hashed IP, window start, count. The only abuse control (see 3.14).
+  - `gen_error` — timestamp, error class, stage (`weather` / `model` / `schema` / `labels`). **No location, no dates, no preference, no plan.** This exists because Q7 shows the traveler a generic message when generation fails; without it, nobody can ever tell why. Weather gaps are logged here as a **warning**, not an error: a rise in them is the signal that the forecast window is being hit.
+- **Access:** service-role key from the route handlers only. **No Supabase client in the browser, so the publishable key is never shipped at all.** RLS is enabled on all three tables with no policies: even a leaked anon key reads nothing.
+- **Rejected:**
+  - **No database at all, JSON file in the repo** — cheapest, and genuinely enough for the 100-user scale. Rejected only because the destination list and the rate limit are better off changeable without a redeploy, and because your brief specifies one Supabase project. If you would rather drop the database entirely, this is the one layer that can go without touching the screen.
+  - **SQLite on a volume** — serverless has no persistent local disk.
+  - **Firebase / a document store** — wrong shape for a cache and counters, and a second vendor.
+  - **Neon / Turso** — second vendor for no gain.
+  - **A second Supabase project for dev** — forbidden by your brief, and it would waste the two-project allowance.
+- **Dev vs prod on one project:** `supabase start` runs the whole stack locally in Docker; the only hosted project is production; migrations live in `supabase/migrations` and are applied to it with `supabase db push`. Dev data never touches the hosted project. The two-project allowance stays unused.
+- **MVP → production:** no schema change. Plan upgrade removes the pause (§5).
+
+### 3.6 Authentication — none, and that is the design
+
+- **Forced by:** Q1 (the traveler) and Q4 (download only, nothing stored). There is no user record, no session, and nothing to protect per person.
+- **Rejected:**
+  - **Supabase Auth** — it would create a user table, an email flow and a privacy surface for a product that never needs to know who you are. It is the classic "we might need it later".
+  - **Anonymous sessions** — same cost, no benefit.
+- **The only auth-like concerns left:** protecting the model budget (rate limiting, §3.14) and protecting the admin surface (the Supabase dashboard, which is the member's login, not the app's).
+- **MVP → production:** no change. **If history or sharing is ever added, this is the largest change in the document — see §4 and §8.**
+
+### 3.7 File storage — none
+
+- **Forced by:** Q4 (download only). The `.xlsx` is built in memory and streamed back; there is no bucket, no signed URL, no retention policy.
+- **Rejected:** any object storage. It would add a vendor, a cleanup job, and a privacy question for a file the user can simply keep.
+- **MVP → production:** no change.
+
+### 3.8 Model — one provider behind a one-file adapter, a small model
+
+- **Forced by:** C4 (a single structured call, schema-checked), C5 (≤ 31 days in one response), cost (300 calls a month must be trivial), and the PRD's own scope: **generic suggestions**, not research.
+- **Choice:** an OpenAI-compatible chat API, with the model ID pinned in one environment variable. **Configured on 26 Nov as DeepSeek `deepseek-chat` at `https://api.deepseek.com/v1`**, and verified with two real three-to-five-day plans. The endpoint reports the served model as `deepseek-flash`, which is worth knowing when reading logs. Swapping providers or model IDs is still a one-line env change.
+- **Rejected:**
+  - **A frontier model** — roughly an order of magnitude more expensive for output the PRD explicitly calls generic.
+  - **Multiple providers with fallback/routing** — no failure mode at 300 calls a month justifies it; the adapter keeps the door open.
+  - **A self-hosted model** — a GPU, a queue and an ops burden for 300 calls.
+  - **One call per day of the trip** — 31 calls, 31 chances to disagree with each other, and a coherent plan is one document. One call, whole plan.
+- **Hard guarantees in code:** JSON-schema response, temperature low, `max_tokens` sized to the trip, and a **schema validation that rejects a malformed plan rather than repairing it**.
+- **Per-day volume (A19):** the number of items a day carries is copied from the supplied sample itinerary and pinned in the prompt, not left to the model to choose.
+- **MVP → production:** model swap = one env var. Prompt re-tuning = a re-test, not a rewrite.
+
+### 3.9 Weather — Open-Meteo
+
+- **Forced by:** C3 (one live lookup), C8 (free), and the need for daily max/min, a weather code and precipitation probability for arbitrary coordinates.
+- **Choice:** Open-Meteo's forecast endpoint (`/v1/forecast`, `forecast_days` up to **16**, verified).
+- **Rejected:**
+  - **OpenWeatherMap free** — 1,000 calls/day is enough at this scale, but it needs a key, a signup and a card on file later; Open-Meteo needs none for evaluation.
+  - **WeatherAPI / Tomorrow.io** — same, plus tighter free tiers.
+  - **Scraping** — fragile and against terms.
+- **Two terms to respect, from their own pages:** the free tier is **non-commercial** and rate-limited to **600 calls/min, 5,000/hour, 10,000/day, 300,000/month**; commercial use requires a paid plan and an API key; the data is **CC BY 4.0, so attribution is mandatory** (verified, §9). Attribution goes on screen and in the spreadsheet, and it is a build task, not a nicety.
+- **Days beyond the window:** request only the days the forecast covers, return the rest as `null`, and let the plan continue with a labelled gap (§7.1). This is why the free 16-day forecast is sufficient for the PRD's two-year date window.
+- **MVP → production:** if monetised, a paid plan and `customer-api.open-meteo.com` + key = config. The only reason to buy a weather plan later is wanting **typical conditions** for far-future dates — a feature, not a fix.
+
+### 3.10 Location type-ahead — geocoding search, cached
+
+- **Forced by:** Q3b (a list with type-ahead, selection only — no free text), and the weather call, which needs coordinates and a timezone.
+- **Choice:** Open-Meteo's geocoding endpoint behind our own `/api/locations`, results cached in `places`. The user still selects from a dropdown; nothing is typed as free text into the plan.
+- **Rejected:**
+  - **A hand-curated destination list** — the PRD lists it as a dependency on you (§8); geocoding removes that dependency and covers every city. This is a **PRD amendment**: §8's "the location list" dependency disappears, and D7's "type-ahead list" is satisfied by search results.
+  - **Google Places / Mapbox** — a card, a key, a bill, for the same dropdown.
+  - **Browser geolocation** — a different feature.
+- **Guardrails:** minimum 2 characters, 250 ms debounce, max 8 results, city/town/village results only, the chosen place's timezone persisted with it.
+- **MVP → production:** no change.
+
+### 3.11 Spreadsheet output — `exceljs` (.xlsx)
+
+- **Forced by:** Q4 and the client's word for it ("an Excel file"), plus metric 6: **the labels must survive the file**, so the file needs a second sheet for the disclaimers and attribution — something a CSV cannot carry cleanly.
+- **Rejected:**
+  - **CSV** — no sheet for labels, breaks on commas in prose, and does not match what was asked. Kept as a 20-line fallback if the library ever breaks.
+  - **SheetJS (community)** — capable, but its npm distribution lagged its own CDN release; `exceljs` is MIT and on npm, which is one less supply-chain worry.
+  - **A PDF** — the traveler asked for a spreadsheet.
+- **Shape:** sheet 1 `Itinerary` (Day, Date, Hotel, Area, Band, Meals, Travel time, Est. cost per person/day USD (accommodation included), Sightseeing, Weather); sheet 2 `Notes` (suggestions are not verified, costs are estimates, nothing is booked, weather attribution).
+- **MVP → production:** no change.
+
+### 3.12 Validation at both edges — Zod
+
+- **Forced by:** C4 and the PRD's own metrics: 16 bad submissions refused (metric 4), 100 % of costs labelled (metric 8), no numeric hotel prices (metric 9). None of those can be proven by eye.
+- **Two schemas, one source of truth:**
+  - **Input:** location id + place, start, end, optional preference — with Q9's bounds encoded.
+  - **Output:** the plan, with `hotel.band ∈ {budget, mid, premium}`, `costUSD` a positive number per person per day **with accommodation included and the label saying so** (A21), dates exactly covering the range, and **no numeric price field anywhere**.
+- **The label check:** because Q11 lets the model choose the wording, a deterministic post-check runs after the schema check — it looks for the required label tokens ("estimate", "suggestion", a booking disclaimer, **and "weather information is not available" whenever any day has a null weather value**). If a token is missing, the app **prepends a fixed label written in code** rather than failing the user. This is how "assistant chooses the wording" and "100 % of costs are labelled" can both be true; §7.3 says why the alternative fails. The weather token is what makes Q7's gap visible rather than merely absent.
+- **Rejected:** trusting the prompt alone; repairing malformed JSON with regex; a separate validation library (Zod is already the natural fit and shares types with the client).
+- **MVP → production:** no change.
+
+### 3.13 Dates and timezone — `date-fns` + `Intl`, server re-checks everything
+
+- **Forced by:** Q9 as confirmed — past dates refused, a single-day range allowed, no more than one calendar month from the start, end no later than 31 December of the year after next (A15, A17, A18) — plus A20 (the traveler's local date decides "today") and DST across a month-long range.
+- **Choice:** compute bounds on the client for the picker, **re-validate on the server** (never trust the client), and use the place's IANA timezone from geocoding for weather day boundaries.
+- **Rejected:** a database-side date library; storing timestamps (there is nothing to store); `Temporal` — correct, but not worth betting the date rules on its runtime support when `date-fns` is boring and already works.
+- **MVP → production:** no change.
+
+### 3.14 Rate limiting and abuse — a Postgres counter, plus a model spend cap
+
+- **Forced by:** C2 (no login means the endpoint is public) and the fact that every request spends model money. 100 real users does not mean 100 callers.
+- **Choice:** one row per hashed IP per window (hour and day), upserted through a small Postgres function; proposed limits **10 generations/hour, 40/day per IP**, plus a **global daily cap** that protects the monthly model budget.
+- **Rejected:**
+  - **Upstash / Redis** — a fourth vendor to serve 100 users.
+  - **Vercel WAF rate limiting** — a firewall is included on Hobby but its rule budget is not the tool for per-user quotas, and it is not where the money is spent.
+  - **In-memory counters** — reset on every cold start; worse than nothing because it looks like protection.
+- **Also set:** a **hard spend limit in the model provider's dashboard**. That, not the app, is the real ceiling on abuse.
+- **MVP → production:** no change until abuse is real; then the counter moves to a managed limiter without touching the screen.
+
+### 3.15 Secrets — environment variables only, and almost none exist
+
+- **Forced by:** the operating rule that keys never reach the browser.
+- **The complete set:** `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `MODEL_API_KEY`, `MODEL_ID`, `MODEL_BASE_URL`, `RATE_LIMIT_SALT`, and (only if monetised) `WEATHER_API_KEY`. **No `NEXT_PUBLIC_*` secret exists, because the browser talks to no third party.**
+- **Rejected:** any key in client code, any key in a commit, any key in a URL.
+- **MVP → production:** values change, names do not.
+
+### 3.16 Observability — Vercel logs and one error table
+
+- **Forced by:** Q7 shows a generic message, so the operator must have a real reason somewhere. **Hobby keeps only 1 hour of runtime logs** (verified, §9), which is too short to debug a report from yesterday — hence `gen_error`.
+- **Rejected:**
+  - **Sentry** — genuinely better, but a third vendor and an install for an app with one flow; add it the first week it is missed, not before.
+  - **A log drain** — Pro-only and unnecessary.
+  - **Vercel Analytics** — 50 k events is plenty, but it measures page views, not the PRD's metrics, which are audits and test runs.
+- **MVP → production:** add Sentry (additive) or Pro logs, no code change to the screen.
+
+### 3.17 Testing — `node --test` for units, `@playwright/test` for the one flow
+
+- **Forced by:** the PRD's metrics are testable assertions (16 bad submissions, 20-trip audits, 100 % labelling, the labelled weather gap, the generic message on generation failure), and the operating rules require a test that would fail if the feature were wrong.
+- **What gets a unit test:** date bounds, the two Zod schemas, the label post-check, the band/cost mapping, the xlsx row builder.
+- **What gets an end-to-end test:** one real trip at 375 px and 1440 px, the bad-submission set from metric 4, the export round trip, a forced weather failure producing a **labelled plan** (not the generic message), and a forced generation failure showing the exact generic string.
+- **Why not Vitest:** the repo's `test` script already points the built-in runner at a TypeScript file (`node --test lib/board.test.ts`), so the zero-dependency runner is the natural fit; `@playwright/test` is added because `playwright-core` alone ships no test runner.
+- **Rejected:** a component-testing setup for a page with no components worth isolating; manual QA as the primary evidence.
+- **MVP → production:** no change.
+
+### 3.18 Analytics — not yet
+
+- **Forced by:** nothing. The PRD's success metrics are manual audits on 20 trips and 5 test users, not traffic counts.
+- **Rejected for now:** an analytics SDK and a consent banner on a page with no accounts. Add Vercel Web Analytics (50 k events, free) if you want to see landing-page traffic; it is one line.
 
 ---
 
-### 2.3 Frontend framework — React + TypeScript + Vite
+## 4. MVP vs production
 
-**Choice:** A single-page React app written in TypeScript, built with Vite. Tailwind CSS for styling, shadcn/ui (Radix primitives) for the few controls that need accessibility. TanStack Query for server state; TanStack Table only if the book outgrows a simple list.
+"Config" means an environment variable, a plan toggle, or a dashboard setting. "Rewrite" means code changes to the shape of the product.
 
-**Constraint that forced it:** The PRD is one internal screen, no public pages, no search-engine need, no server-rendered content. It must feel instant, work at 375 px, and be cheap to host. A client-rendered bundle served from a CDN is the cheapest thing that satisfies every one of those. TypeScript earns its place because money, stages and outcomes are closed sets that should fail at compile time, not at 3pm in a live total.
-
-**Rejected, and why:**
-- **Next.js** — server rendering and routing exist to serve public, indexable, multi-page sites. None of that is in the PRD. It also drags in a server layer (and Vercel's commercial plan, see 2.4) to do a job the database already does.
-- **SvelteKit / Nuxt / Angular** — all capable; none has an advantage here, and all are a heavier hiring and onboarding story for a 100-user internal tool.
-- **Plain HTML + hand-written JavaScript** — the board has real state (live totals, stage transitions, optimistic-free confirmation, phone layout). Hand-rolling it invites bugs in the one place that must be exact.
-- **A heavy enterprise component kit (MUI, Ant)** — the design guidance calls for a bold, custom, on-brand screen, not a default grid. Tailwind + Radix gives accessible primitives without imposing a look.
-
-**MVP vs production:** no change. The same bundle is served in both.
-
-**Phone width is a stack decision, not a polish task:** the board is built at 375 px first because the caller logs outcomes between calls (PRD **A22**). That is a build-order rule, not a framework choice.
-
----
-
-### 2.4 Hosting — Cloudflare Pages (Free)
-
-**Choice:** Cloudflare Pages hosts the static frontend on its free plan, with a custom domain and HTTPS.
-
-**Constraint that forced it:** The app is a static bundle. It needs a free host that **allows commercial use**, has generous egress, and has no server to run. Cloudflare Pages Free gives 500 builds/month, 100 custom domains, 20,000 files, and no per-request bill for static assets.
-
-**Rejected, and why:**
-- **Vercel Hobby** — explicitly "for personal, non-commercial use." This is a paid business tool, so the honest Vercel path is Pro at $20/seat/month. That is a real cost for a static site that needs nothing from Vercel. Rejected on the commercial-use constraint, not on quality.
-- **Netlify Free** — a legitimate near-tie (commercial use allowed). Cloudflare wins on free egress headroom, which section 0 shows is the quota most likely to move.
-- **Self-hosting / a VPS** — patching, TLS, and uptime for 100 users is unpaid work. Rejected.
-- **Vercel / Netlify for server functions** — there are no app-server functions to host (2.5). Static is the whole job.
-
-**MVP vs production:** none. If build concurrency ever matters (it will not at this scale), Cloudflare Pro is a billing change.
-
----
-
-### 2.5 Server functions — Postgres functions over RPC
-
-**Choice:** All writes with rules go through a small set of **Postgres functions** invoked from the client: `log_outcome`, `settle_loan` (or settlement as an outcome), `create_loan`, `update_loan_metadata`. Each runs as one transaction. Direct table writes are denied; the functions validate and either succeed wholly or reject with a clear reason.
-
-**Constraint that forced it:** PRD section 1 requires "logging an outcome moves the row to its next stage" and "the total drops the moment a loan is settled" to be true **together, atomically**. If the client writes the log and then updates the loan in a second call, a dropped connection leaves a logged call with an unmoved stage, or a settlement with a stale total. A single database function makes the whole operation one commit. It also keeps validation unbypassable — the browser cannot skip a required note or invent a stage — which is AGENTS.md §3 at the data layer.
-
-**Why not a conventional function layer:**
-- **Next.js API routes / Vercel Functions** — a second deploy target, a second free-tier clock, and the commercial-plan issue in 2.4, all to wrap what a transactional function does natively.
-- **Supabase Edge Functions** — real, and the right home for *later* external integrations (webhooks, imports, the weekly note). For core writes they add a network hop without buying transactionality. Reserved, not adopted.
-- **A separate Node/Go service** — an entire application server to deploy, monitor and patch for 100 users. Rejected as enterprise instinct.
-
-**Security discipline:** functions are `security definer` with a fixed `search_path`, and each checks `auth.uid()` and the caller's role before writing. RLS on tables is the backstop; the functions are the only door.
-
-**MVP vs production:** no change. Adding Edge Functions later for integrations is additive, not a rewrite.
-
-**The honest tradeoff:** business logic in SQL is less familiar to many frontend developers and needs its own test fixtures. At this scale and this rule density (four functions), the transaction guarantee is worth more than the ergonomics.
-
----
-
-### 2.6 Real-time — Supabase Realtime, scoped to live sessions
-
-**Choice:** The caller's own write returns the new total in the function's response, so their screen updates synchronously. Everyone else subscribes to Postgres Changes on `loans` and refetches `board_summary` (debounced) on an event. No polling.
-
-**Constraint that forced it:** "the totals change at once" and "logging an outcome moves the row" require other users to see a settlement without refreshing. 100 users and ~1,500 events/day fit inside the free real-time quota **only if** you broadcast to live sessions, not to every user or every table. Supabase Free includes 200 concurrent connections and 2M messages/month; the estimate in section 0 is ~0.9M/month at realistic concurrency.
-
-**Rejected, and why:**
-- **Polling every few seconds** — simple, but it either goes stale (violating "at once") or burns egress and request volume. Section 0 shows egress is the close quota.
-- **A custom WebSocket/SSE server** — infrastructure to build and operate for a feature Supabase already provides.
-- **Subscribing to `call_logs` as well as `loans`** — doubles the message count for no visible benefit; the loan row already carries last contact, stage and settled state.
-
-**MVP vs production:** start on Postgres Changes (zero extra moving parts). If message volume approaches the free ceiling, move to a database trigger that emits one **Broadcast** per outcome to a single board channel. That is a trigger plus a client channel change — moderate, not a rewrite. Pro raises the ceiling to 5M messages/month and 500 concurrent connections anyway.
-
----
-
-### 2.7 Validation, money and audit (feature-driven)
-
-The PRD's features specifically demand four things the stack must guarantee:
-
-| Demand from the PRD | Stack guarantee |
-|---|---|
-| Total must reconcile to the rows | One SQL view sums active rows; the client never computes the headline |
-| Bad records must be rejected (AGENTS.md §3) | `NOT NULL`, `CHECK (amount_owed >= 0)`, enum stages/outcomes, required note, and a function that raises a named error with a reason |
-| Every change is traceable ("who called last") | Append-only `call_logs`, `auth.uid()` on every row, no caller updates/deletes |
-| Money must not drift | `numeric(12,2)`, single currency, sums in SQL, no floats anywhere |
-
-**Rejected:** soft-deleting notes (destroys the audit trail), editable history (same), client-side totals (two users, two numbers), and free-text stages (a typo silently breaks a total).
-
----
-
-### 2.8 Migrations, CI, backups, monitoring
-
-**Choice:** Supabase CLI migrations committed to the repo; GitHub Actions applies them to the single hosted project and deploys the static site to Cloudflare Pages. Nightly logical backup if on Free; Supabase Pro daily backups at production. Supabase logs plus a free error tracker for the frontend.
-
-**Constraint that forced it:** The instruction is one Supabase project, so there is no separate staging project to catch a bad change. Versioned, reviewable migrations are the only rollback path. And Free has **no automatic backups** — unacceptable for a system holding collections balances and borrower statements.
-
-**Rejected:**
-- **Editing schema in the dashboard** — no history, no review, no rollback. Rejected.
-- **A second project as staging** — forbidden by the one-project rule, and it would consume the free plan's second slot. Local Docker is the staging substitute.
-- **A full APM stack** — 100 users do not justify it; logs + errors are enough.
-
----
-
-## 3. The one-Supabase-project rule, made concrete
-
-- **One hosted project only.** It is production.
-- **Local development is the Supabase CLI running the whole stack in Docker.** That is not a hosted project, so it does not consume the free plan's two-project allowance and does not violate the rule.
-- **No staging project.** Migrations are written and run locally first, reviewed, then applied to production during low traffic. A sanitized copy of production data can be pulled locally for realistic testing.
-- **Branching is not used at MVP.** It is a paid Pro feature and unnecessary at this scale; if adopted later it is still one hosted project with ephemeral branches.
-- **The cost of this rule:** no true staging against production-like state. That is a deliberate tradeoff, mitigated by local-first migrations, narrow functions, and backups.
-
----
-
-## 4. Free-tier limits, exact numbers, and what forces you off
-
-| Limit (Supabase Free) | Value | Will 100 users hit it? | What to do |
+| Layer | MVP (free) | Production (if it ever needs to change) | Type |
 |---|---|---|---|
-| Database size | 500 MB | No — ~250 MB after 3 years | Nothing |
-| Egress | 5 GB/month | **Possibly** — ~2.7 GB estimated; polling or heavy assets push it over | Keep the bundle small; no polling; Pro gives 250 GB |
-| Realtime concurrent connections | 200 | No — ~20 peak | Nothing |
-| Realtime messages/month | 2M | **Possibly** — ~0.9M at live-session scoping; 4.5M if broadcast to all 100 | Scope the channel; Pro gives 5M |
-| Edge Function invocations | 500k/month | Not used at MVP | Add only with integrations |
-| Auth MAU | 50,000 | No — 100 | Nothing |
-| Projects | 2 active | N/A — using one | Stay on one |
-| Pausing | After 1 week of inactivity | No with daily use; **yes over a quiet holiday** | Pro never pauses |
-| Automatic backups | **None** | **Yes — this is the real one** | Pro daily backups, or a nightly logical dump |
-| Log retention | 1 day | Marginal for debugging | Pro gives 7 days |
-| Compute (Free) | Shared CPU, 500 MB RAM | No — 100 users is light | Pro Micro (1 GB) is ample |
+| Frontend | Next.js App Router + TS | same | none |
+| Styling | Tailwind | same | none |
+| Hosting | Vercel Hobby | Vercel Pro, $20/mo | **config** |
+| Server functions | Route handlers, 300 s cap | same | none |
+| Database | Supabase Free | Supabase Pro, $25/mo (removes pause, adds backups) | **config** |
+| Auth | none | none expected | none |
+| Storage | none | none expected | none |
+| Model | one mini-tier model | a different model ID | **config** (+ re-test prompts) |
+| Weather | Open-Meteo free, 16-day forecast; later days labelled unavailable | paid plan + key **if monetised** | **config** |
+| Location search | Open-Meteo geocoding + `places` cache | same | none |
+| Spreadsheet | `exceljs` | same | none |
+| Validation | Zod | same | none |
+| Testing | `node --test` + `@playwright/test` | same | none |
+| Rate limiting | Postgres counter | managed limiter | **config** (small module) |
+| Observability | Vercel logs + `gen_error` | + Sentry | **additive** |
+| Analytics | none | Vercel Web Analytics | **config** |
 
-**The exact limit that forces you off Free is not any of the scale numbers. It is the absence of backups.** A system that holds live collections balances and borrower statements cannot launch without a restore path. Everything else on this list is headroom you can measure and watch.
+**The rewrites, which are the ones that matter:**
 
-So the honest plan is: **build and test on Free; launch on Pro at $25/month.** That is 6% of the monthly revenue one client pays, and it buys daily backups, no pausing, 250 GB egress, 5M real-time messages and 7-day logs. If the client insists on Free at launch, the fallback is a scheduled nightly logical dump to free object storage — buildable, but you are now operating your own backup system, which is exactly the kind of infrastructure this document is trying to avoid.
+1. **Adding identity and stored plans** (history, "my trips", sharing, "email me my plan"). This needs a users table, a plans table, retention and deletion rules, RLS policies, a list screen, and a new meaning for the download button. Additive in code, but it changes the shape of the product and the PRD's §5. **This is the rewrite §8 is about.**
+2. **Moving generation off the request path** (background job + polling). Only if a generation ever exceeds 300 s — with one model call for ≤ 31 days it will not, and the fix is a shorter trip cap, not a queue.
+3. **Replacing the location model** (curated destinations instead of geocoded search). Touches the input, the cache schema, the weather mapping and every stored plan.
 
----
+**Things that look scary but are not rewrites:** the plan upgrade, the model provider, the weather key, adding Sentry, adding analytics. Each is a setting.
 
-## 5. MVP vs production: what is a switch and what is a rewrite
-
-**Config switch / billing change (safe, reversible):**
-- Supabase Free → Pro.
-- Supabase compute size (Micro → Small), if ever needed.
-- Email/password → magic link with custom SMTP.
-- Cloudflare Pages free → paid (build concurrency only).
-- Environment variables, custom domain, RLS policy edits, new indexes.
-- Adding Supabase Edge Functions for external integrations.
-
-**Moderate change (a day or two, no data migration):**
-- Postgres Changes → Broadcast for real-time.
-- Adding a closed-loan view (PRD **Q9**) — new view and route, same tables.
-- Adding promised-date handling (PRD **Q21**) — new derived state and rule rows.
-
-**Rewrite (the ones that matter):**
-1. **Leaving Supabase for a different backend.** Auth flows, RLS as application code, real-time client, and every RPC become new work. Mitigation: the data is plain Postgres, and business rules live in versioned SQL, so the data and logic survive. This is the vendor-lock cost, and it is real.
-2. **Replacing the SPA with a server-rendered framework.** Contained to the frontend, but a genuine rewrite. Only forced if public, indexable pages appear — not in the PRD.
-3. **Chasing "one page" past its limit.** If the book is far larger than **PRD Q15** assumes, server-side pagination and a different board UI are a frontend rewrite.
-4. **Changing what the data means** — amount owed, days behind, settled, stage model. A data migration plus recomputation of history. This is the worst one; see section 7.
+**Nothing here needs correcting before the first line of code.** The weather horizon, previously the one open product question, is settled by the revised Q7: it becomes a labelled gap, not a refusal (§7.1).
 
 ---
 
-## 6. What would change this stack
+## 5. Free-tier limits, and the exact one that forces you off
 
-Only four facts would force a different architecture, and none of them is "more features":
+All figures verified on 26 Nov 2026 from the pages in §9.
 
-1. **The book is six figures of loans, not thousands.** Then "one page" needs a server-side query model and virtualization; the database stays, the frontend changes.
-2. **Borrowers must interact with it.** Then it stops being an internal board, and auth, hosting and public pages all change. The PRD says internal only.
-3. **External systems must push and pull continuously.** Then Edge Functions and a queue enter — additive, not a replacement.
-4. **Regulation demands data residency or an audit regime the platform cannot meet.** Then the database host changes, and section 5's first rewrite applies.
+| Service | The real limit | Distance from 300 generations/month | What would force an exit |
+|---|---|---|---|
+| **Vercel Hobby** | 1 M invocations, 100 GB transfer, 4 CPU-hours, 360 GB-hrs provisioned memory, **300 s max duration**, **1 hour of runtime logs** | Huge. Provisioned memory is the first to move: a 30 s generation on a 1 GB instance is ~0.008 GB-hr, so 360 GB-hrs is roughly **40,000 generations/month** (`UNVERIFIED`: default memory may be 2 GB, which halves it — still ~10× headroom) | Selling access under a free personal tier (Fair Use), or wanting log retention beyond 1 hour |
+| **Supabase Free** | 500 MB DB, 5 GB egress, **pauses after 1 week of inactivity**, 2 projects, 1-day logs, no backups | ~10 MB of data, a few hundred KB of egress | **The inactivity pause.** If nobody uses the app for a week, it goes dark until manually restored. Either a daily keep-alive ping, or Pro at $25/mo |
+| **Open-Meteo free** | **Non-commercial only**, 10,000 calls/day, 300,000/month, **16-day forecast**, attribution required | ~3,000 calls/month, trivial | **The licence**: the day this is monetised. Then a paid plan + key. The 16-day horizon is handled by the labelled gap (Q7), not by a plan upgrade |
+| **Model provider** | No usable free tier; pay-as-you-go | ~300 calls × a few thousand tokens = **a few dollars/month** (`UNVERIFIED`: depends on model and trip length) | Nothing; it is a line item from day one |
+| **Vercel bandwidth** | 100 GB/month | A page and a file are ~1–2 MB; 100 users is a few GB | Not reachable at this scale |
 
-Until one of those is true, adding infrastructure is cost without a constraint.
+**The honest conclusion:** the free stack holds 100 users with a wide margin. The first real exit is **not load** — it is the Supabase inactivity pause (a reliability decision) or the Open-Meteo commercial licence (a business decision). Both are a plan/subscription change, not an architecture change.
 
 ---
 
-## 7. The decision most expensive to reverse
+## 6. Cost at 100 users
 
-**The data model and the meaning of its numbers: what a "loan" row is, what "amount owed" includes, what "days behind" counts from, and what "settled" means.**
+| Item | MVP | If monetised |
+|---|---|---|
+| Vercel | $0 | $20/mo |
+| Supabase | $0 | $25/mo |
+| Open-Meteo | $0 | paid plan (price on their page; not quoted here) |
+| Model | ~$2–5/mo (estimate) | same |
+| **Total** | **≈ $2–5/mo** | **≈ $45–50/mo + weather** |
 
-In six months the table will hold the team's live collections history, and every total, every stage, and every report they trust will be built on it. Renaming a column is cheap; changing what `amount_owed` means after finance has reported totals built on the old meaning is not. Reconciling and recomputing history without a clean trail is the one change that can make the headline number — the thing the whole product exists to protect — untrustworthy.
+There is no scenario at 100 users where infrastructure is the expensive part.
 
-That is why the schema holds money as exact decimals, keeps `call_logs` append-only, and drives stage rules from a table rather than code. Those are the decisions that must be settled with the client **now** (PRD **Q4, Q5, Q6, Q8**) before the first real row is loaded. A close second is the Supabase coupling — leaving costs auth, real-time and access-control rewrites — but that is recoverable because the data underneath is standard Postgres and the rules are versioned SQL. The meaning of the numbers is not.
+---
+
+## 7. What the PRD's features specifically demand
+
+### 7.1 The weather horizon — resolved as a labelled gap
+
+The PRD allows a start date up to **two years** away (Q9). Open-Meteo forecasts **16 days** from today, and its historical and climate APIs need the Professional plan (both verified, §9). Under the original Q7 that was a contradiction: most real trips would have produced no plan at all. **The revised Q7 removes it** — a day without live weather is a labelled gap, not a failure.
+
+**How it is built, in three rules:**
+
+1. **Ask only for what exists.** Request weather for the days inside the window; store days outside it as `null`. Never substitute an estimate, a seasonal outlook, or last year's weather.
+2. **Pass the nulls to the model.** The prompt receives the weather array with its gaps, and is told: do not describe weather for a null day, and write the exact gap sentence for it.
+3. **Check that the gap is visible.** The label check (§3.12) requires the gap sentence whenever a null is present. The renderer prints it on the day, and when the range is only partly covered it states the date where the data stops — otherwise the plan looks like the weather simply disappears.
+
+**What this costs:** nothing. No paid weather plan is needed for the PRD as written, and no extra data path is built. What it gives up is long-range weather — which no free source has and the PRD never promised.
+
+**What would reopen it:** wanting *typical conditions* for far-future dates. That needs the Professional plan and a "typical, not a forecast" label; it is a feature addition, not a fix.
+
+### 7.2 Hotel names will be invented
+
+Q8 asks for hotel **names**. The model has no hotel database; some names will be wrong, closed, or non-existent. Nothing in the stack fixes this — it is the price of Q2's "generated knowledge".
+**Mitigation in code:** prompt for well-known, long-established hotels only, show the **area and band** as the load-bearing facts, and put "names are suggestions — verify before booking" in the label check's required tokens. **Do not** let a name appear without its band and area beside it.
+
+### 7.3 "Assistant chooses the wording" vs "100% labelled"
+
+Q11 hands the wording to the model; metric 8 requires every cost and place to carry a label. Those are compatible only if the label is **checked after generation** (§3.12) and **written in code when missing**. If you would rather have fixed warnings with model prose around them, that is a smaller, safer product — and it is a PRD edit, not a stack change.
+
+### 7.4 Regenerate destroys the previous plan
+
+Q13 says regenerate replaces the plan and Q4 stores nothing. So the browser holds exactly one plan; regenerating loses it, and the export is the only copy. Nothing to build beyond a one-line warning next to the button, but it must be there — metric 10 checks that the old plan is never restorable.
+
+### 7.5 A public endpoint that spends money
+
+No accounts (Q1) plus a model call per request means the endpoint is a wallet. §3.14's counter and the provider's hard spend limit are the two guards. Neither can be skipped.
+
+### 7.6 One Supabase project, two environments
+
+C7 means dev and prod share a project if both are hosted. The stack avoids that entirely: **local Supabase in Docker for development, the single hosted project for production, migrations as the only bridge.** The second free project stays unused, as you asked.
+
+### 7.7 The month-long JSON
+
+A 31-day plan with prose is roughly 20–40 KB of JSON — well within one model call, within the 300 s function limit, and within the 2 MB response the browser can comfortably handle. No streaming needed; but the UI must show progress after ~1 s or the wait feels broken.
+
+---
+
+## 8. The decision most expensive to reverse
+
+**Building it stateless: no identity, no stored plans.**
+
+Everything else in this document is recoverable in a day or two — a plan upgrade, a model swap, a different weather key, even a new screen. This one is not, because of what it throws away:
+
+- Every plan anyone ever generated is **gone** the moment they close the tab unless they downloaded it. There is no way to recover that data later; it never existed on the server.
+- Every future request the client will make — "show my last trip", "share this with my partner", "compare two plans", "email it to me", "which destinations are popular" — needs identity, a plans table, retention and deletion rules, and a screen that lists plans instead of holding one.
+- The download button stops being the product and becomes a fallback to a system that does not yet exist.
+- The PRD's own §5 ("no stored records") and §3's fear list are built around its absence, so reversing it is a product change, not just code.
+
+At 100 users, adding it later is maybe one to two weeks of work — but the **data can never be backfilled**, and the first six months of usage are lost. If there is any chance the member will want history, the cheap insurance is one `plans` table with an anonymous token in the URL, decided now — not later.
+
+The runner-up was the 16-day weather promise (§7.1). The revised Q7 turns it from an impossible promise into a labelled gap, so it is no longer a risk to reverse. Nothing else in this document is close.
+
+---
+
+## 9. What I verified, and what I did not
+
+Read on 26 November 2026:
+
+- **Open-Meteo API docs** — `forecast_days` 0–16, default 7; `past_days` 0–92; geocoding, historical, climate and seasonal APIs listed; `apikey` "only required to commercial use".
+- **Open-Meteo pricing** — free tier is **non-commercial**, 600 calls/min, 5,000/hour, 10,000/day, 300,000/month; commercial plans 1M / 5M / 50M calls per month; "Historical, climate, ensemble, and satellite radiation APIs require the Professional API Plan or higher"; data is **CC BY 4.0**, attribution mandatory.
+- **Vercel function duration docs** — Hobby default and maximum **300 s**; Pro 800 s, 1,800 s extended beta.
+- **Vercel pricing** — Hobby: 1 M invocations, 100 GB fast data transfer, 4 CPU-hours, 360 GB-hrs provisioned memory, **1 hour runtime logs**, 50 k Web Analytics events; Pro $20/mo.
+- **Supabase pricing** — Free: 500 MB DB, 5 GB egress, 1 GB storage, 50 k MAU, unlimited API requests, **paused after 1 week of inactivity**, **2 active projects**, 1-day logs, no backups; Pro $25/mo, never paused, 7-day backups.
+
+`UNVERIFIED` (not read on a vendor page, and should be checked at build time):
+
+- Vercel Hobby's Fair Use terms as they apply to a commercial product — confirm before selling access.
+- Default function memory size, so the 360 GB-hrs → generations figure in §5 is an estimate.
+- Model provider token costs and the exact current model ID.
+- Open-Meteo's paid plan prices (the page lists tiers, not amounts, in the text fetched).
+- `exceljs`'s current maintenance state.
