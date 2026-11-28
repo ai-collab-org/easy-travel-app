@@ -87,3 +87,11 @@ Written 26 November 2026 (revised after the DeepSeek key was added). Sources: `P
 - A plan is generated in one call, so a month-long trip may hit `max_tokens`. A `finish_reason` of `length` is rejected rather than stored; the fix would be chunking, not a bigger prompt.
 - If this is ever shown outside the room, replace the anon CRUD policies with per-user rows first — the delete policy is open to anyone.
 - `npm test` and `npm run build` are the two commands that prove the app still works. Both were run on the final tree.
+
+## Deployment (28 Nov 2026)
+
+- Repository: https://github.com/ai-collab-org/easy-travel-app (public)
+- Live: https://easy-travel-app-rouge.vercel.app
+- Vercel project: `easy-travel-app`, framework preset Next.js, Node 26.x, region iad1.
+- Auto-deploy: the Git repository is connected, so every push to `main` builds a production deployment.
+- Hobby-plan note: a **private** repository owned by an organisation could not be connected on Hobby (HTTP 409). The repo was made public to use the free plan.
