@@ -7,13 +7,14 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "test": "node --test tests/dates.test.ts tests/screen.test.ts tests/plan.test.ts",
+    "test": "node --test tests/dates.test.ts tests/screen.test.ts tests/plan.test.ts tests/occupancy.test.ts tests/hotel.test.ts tests/money.test.ts tests/export.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.0",
     "exceljs": "^4.4.0",
     "next": "^16.4.6",
+    "pdf-lib": "^1.17.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "zod": "^4.6.7"

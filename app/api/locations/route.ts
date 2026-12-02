@@ -1,46 +1,46 @@
 import { NextResponse } from "next/server";
+import { searchPlacesOpenMeteo } from "@/lib/geo";
+import { searchNuiteePlaces } from "@/lib/nuitee";
 
 export const dynamic = "force-dynamic";
-
-type GeoResult = {
-  name: string;
-  country?: string;
-  admin1?: string;
-  latitude: number;
-  longitude: number;
-  timezone?: string;
-};
 
 export async function GET(request: Request) {
   const q = new URL(request.url).searchParams.get("q")?.trim() ?? "";
   if (q.length < 2) return NextResponse.json({ results: [] });
 
-  const params = new URLSearchParams({
-    name: q,
-    count: "8",
-    language: "en",
-    format: "json",
-  });
-
   try {
-    const res = await fetch(
-      `https://geocoding-api.open-meteo.com/v1/search?${params.toString()}`,
-      { signal: AbortSignal.timeout(5000), cache: "no-store" },
-    );
-    if (!res.ok) return NextResponse.json({ results: [] });
-    const json = (await res.json()) as { results?: GeoResult[] };
-    const results = (json.results ?? [])
-      .filter((r) => typeof r.latitude === "number")
-      .map((r) => ({
-        name: r.name,
-        country: r.country ?? null,
-        admin1: r.admin1 ?? null,
-        lat: r.latitude,
-        lon: r.longitude,
-        timezone: r.timezone ?? null,
-      }));
-    return NextResponse.json({ results });
+    const places = await searchNuiteePlaces(q);
+    if (places.length > 0) {
+      return NextResponse.json({
+        results: places.map((place) => ({
+          placeId: place.placeId,
+          name: place.name,
+          address: place.address,
+          country: null,
+          admin1: null,
+          lat: null,
+          lon: null,
+          timezone: null,
+          source: "nuitee",
+        })),
+      });
+    }
   } catch {
-    return NextResponse.json({ results: [] });
+    // Fall through to the geocoder so the form still works.
   }
+
+  const geo = await searchPlacesOpenMeteo(q);
+  return NextResponse.json({
+    results: geo.map((place) => ({
+      placeId: "",
+      name: place.name,
+      address: [place.admin1, place.country].filter(Boolean).join(", "),
+      country: place.country,
+      admin1: place.admin1,
+      lat: place.lat,
+      lon: place.lon,
+      timezone: place.timezone,
+      source: "geocode",
+    })),
+  });
 }

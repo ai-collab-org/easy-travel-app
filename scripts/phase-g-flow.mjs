@@ -1,0 +1,48 @@
+import { chromium } from "playwright-core";
+const base = process.env.URL ?? "http://localhost:3001";
+const b = await chromium.launch({ channel: "chrome" });
+const p = await b.newPage({ viewport: { width: 1280, height: 950 } });
+const out = {};
+try {
+  await p.goto(base, { waitUntil: "networkidle" });
+  await p.fill("#place", "Paris");
+  await p.waitForSelector(".combo-option", { timeout: 20000 });
+  await p.locator(".combo-option").first().click();
+  await p.fill("#start", "2027-02-12");
+  await p.fill("#end", "2027-02-14");
+  await p.selectOption("#adults", "2");
+  await p.selectOption("#rooms", "1");
+  await p.selectOption("#currency", "INR");
+  await p.fill("#budgetMin", "22000");
+  await p.fill("#budgetMax", "26000");
+  await p.click('button[type="submit"]');
+  await p.waitForSelector(".form-notice, .form-error", { timeout: 180000 });
+  if (await p.locator(".form-error").count()) throw new Error(await p.locator(".form-error").innerText());
+  await p.waitForFunction(() => document.querySelector(".plan-title")?.textContent?.includes("Paris"), undefined, { timeout: 60000 });
+  out.budgetMeta = await p.locator(".plan-meta", { hasText: "Nightly budget" }).innerText();
+  out.daily = await p.locator(".cost").first().innerText();
+  await p.waitForSelector(".hotel-card", { timeout: 120000 });
+  await p.waitForTimeout(2000);
+  out.cards = await p.locator(".hotel-card").count();
+  out.listTitle = await p.locator(".hotel-list-title").innerText();
+  out.budgetNote = await p.locator(".budget-note span").innerText();
+  out.badges = await p.locator(".hotel-badge-value").allInnerTexts();
+  out.outside = await p.locator(".hotel-card .hotel-badge-muted").count();
+  await p.locator(".hotel-card").first().scrollIntoViewIfNeeded();
+  await p.screenshot({ path: "shots/phase-g-range-1280.png", fullPage: false });
+  await p.locator(".budget-note .btn").click();
+  await p.waitForTimeout(300);
+  out.showAllCards = await p.locator(".hotel-card").count();
+  out.showAllTitle = await p.locator(".hotel-list-title").innerText();
+  out.showAllBadges = await p.locator(".hotel-badge-value").allInnerTexts();
+  out.outsideAfterShowAll = await p.locator(".hotel-card .hotel-badge-muted").count();
+  const xlsxHref = await p.locator('a[href*="format=xlsx"]').first().getAttribute("href");
+  const pdfHref = await p.locator('a[href*="format=pdf"]').first().getAttribute("href");
+  const id = xlsxHref.match(/export\/([^?]+)/)[1];
+  const xlsx = await p.context().request.get(base + xlsxHref);
+  const pdf = await p.context().request.get(base + pdfHref);
+  out.files = { id, xlsx: xlsx.status(), pdf: pdf.status(), pdfBytes: (await pdf.body()).length };
+  console.log(JSON.stringify(out));
+} finally {
+  await b.close();
+}

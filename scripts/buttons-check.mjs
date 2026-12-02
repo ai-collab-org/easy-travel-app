@@ -1,0 +1,12 @@
+import { chromium } from "playwright-core";
+const base = process.env.URL ?? "http://localhost:3001";
+const b = await chromium.launch({ channel: "chrome" });
+const p = await b.newPage({ viewport: { width: 1280, height: 900 } });
+await p.goto(`${base}/?plan=${process.argv[2]}`, { waitUntil: "networkidle" });
+const before = await p.locator(".plan-downloads a").evaluateAll((els) => els.map((e) => e.className));
+await p.locator(".plan-downloads a").first().click();
+await p.waitForTimeout(600);
+const after = await p.locator(".plan-downloads a").evaluateAll((els) => els.map((e) => ({ text: e.textContent, cls: e.className, bg: getComputedStyle(e).backgroundColor })));
+await p.screenshot({ path: "shots/download-selected-1280.png", fullPage: false });
+console.log(JSON.stringify({ before, after }));
+await b.close();

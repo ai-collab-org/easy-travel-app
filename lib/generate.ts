@@ -1,12 +1,8 @@
-import {
-  BANDS,
-  PlanSchema,
-  type DayWeather,
-  type GenerateInput,
-  type Plan,
-} from "./plan.ts";
-import { demoPlan } from "./demo.ts";
+import { PlanSchema, type DayWeather, type Plan } from "./plan.ts";
+import type { CreatePlanInput } from "./input.ts";
 import { eachDate } from "./dates.ts";
+
+export type GenerateInput = CreatePlanInput;
 
 export class GenerationError extends Error {}
 
@@ -21,9 +17,9 @@ export function hasModelConfig(env: NodeJS.ProcessEnv = process.env): boolean {
 export async function generatePlan(
   input: GenerateInput,
   weather: Map<string, DayWeather>,
-): Promise<{ plan: Plan; source: "model" | "demo" }> {
+): Promise<{ plan: Plan; source: "model" }> {
   if (!hasModelConfig()) {
-    return { plan: demoPlan(input, weather), source: "demo" };
+    throw new GenerationError("No model is configured");
   }
   const plan = await callModel(input, weather);
   return { plan, source: "model" };
@@ -36,26 +32,27 @@ function buildPrompt(input: GenerateInput, weather: Map<string, DayWeather>) {
   }));
 
   return `Plan a trip. Reply with JSON only, no prose around it, matching exactly:
-{"summary":string,"days":[{"date":"YYYY-MM-DD","weather":{"tmax":number,"tmin":number,"code":number,"precip":number|null}|null,"hotel":{"name":string,"area":string,"band":"budget"|"mid"|"premium"},"meals":string[],"travelTime":string,"costUSD":number,"sightseeing":string}]}
+{"summary":string,"days":[{"date":"YYYY-MM-DD","weather":{"tmax":number,"tmin":number,"code":number,"precip":number|null}|null,"meals":string[],"travelTime":string,"cost":number,"sightseeing":string}]}
 
 Rules, all mandatory:
 - Write in English.
 - Exactly one day object per date listed, in order, starting ${input.start} and ending ${input.end}.
-- costUSD is ONE estimated number per person for that day, accommodation included. Never write a price, a rate, a per-night figure, a dollar amount, a quote, or availability anywhere else. The only number allowed is costUSD.
-- hotel.band is exactly one of "budget", "mid", "premium". Never give a hotel a numeric price.
+- There is NO hotel field in the reply. Do not name a hotel, do not suggest a stay, do not mention hotel prices, rates, availability or booking anywhere.
+- cost is ONE estimated number per person for that day, in ${input.currency}, covering meals and local transport ONLY. It must exclude accommodation. Never write a price, a rate, a per-night figure, a currency amount, a quote, or availability anywhere else. The only number allowed is cost.
 - meals: exactly 2 short suggestions, no prices. travelTime: one short string. sightseeing: 2 to 3 sentences of suggestions, not verified facts, no prices.
 - Copy the weather value for each date exactly as given. If it is null, set it to null and do not describe the weather at all — the app prints its own unavailable note.
 - Do not invent precise facts about named venues, ticket prices, or opening times.
 - One destination only. Keep each day walkable and leave room to change it.
+- The trip is for ${input.adults} adult(s) and ${input.childrenAges.length} child(ren). It is a ${input.purpose} trip. Pace: ${input.pace}. Interests: ${input.interests.length ? input.interests.join(", ") : "none specified"}.${input.purpose === "work" ? " Keep days efficient and leave room for work; do not assume a workspace exists." : " Favour later starts and unhurried days."}
 
 Place: ${input.place.name}${input.place.country ? `, ${input.place.country}` : ""}
 Dates: ${input.start} to ${input.end}
-Preference: ${input.preference?.trim() || "none given"}
+Currency for every cost: ${input.currency}
 Weather by date: ${JSON.stringify(days)}`;
 }
 
-const PRICE_IN_SENTENCE = /\$\s?\d|\b\d[\d,.]*\s?(usd|dollars)\b/i;
-const PRICE_FRAGMENT = /\(?\s*\$[\d.,]+\s*\)?/g;
+const PRICE_IN_SENTENCE = /[$₹€£]\s?\d|\b\d[\d,.]*\s?(usd|dollars|inr|rupees|eur|euros|cad|aud)\b/i;
+const PRICE_FRAGMENT = /\(?\s*[$₹€£][\d.,]+\s*\)?/g;
 
 function stripPriceSentences(text: string): string {
   const kept = text
@@ -77,27 +74,14 @@ function normalise(raw: unknown): unknown {
   const days = obj.days.map((item) => {
     if (!item || typeof item !== "object") return item;
     const day = item as Record<string, unknown>;
-    const hotel =
-      day.hotel && typeof day.hotel === "object"
-        ? { ...(day.hotel as Record<string, unknown>) }
-        : day.hotel;
-
-    if (hotel && typeof hotel === "object") {
-      const h = hotel as Record<string, unknown>;
-      const band = h.band;
-      if (typeof band === "string") {
-        const clean = band.toLowerCase().trim() as (typeof BANDS)[number];
-        h.band = BANDS.includes(clean) ? clean : band;
-      }
-    }
-
     const meals = Array.isArray(day.meals)
       ? day.meals.map((m) => String(m))
       : day.meals;
-    const cost =
-      typeof day.costUSD === "string" ? Number(day.costUSD) : day.costUSD;
+    const rawCost =
+      day.cost ?? day.costUSD ?? day.costUsd ?? day.costUSD;
+    const cost = typeof rawCost === "string" ? Number(rawCost) : rawCost;
 
-    return { ...day, hotel, meals, costUSD: cost };
+    return { ...day, meals, cost };
   });
 
   return { ...obj, days };

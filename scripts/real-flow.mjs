@@ -4,7 +4,7 @@ const url = process.env.URL ?? "http://localhost:3000/";
 const place = process.env.PLACE ?? "Lisbon";
 const start = process.env.START ?? "2026-12-01";
 const end = process.env.END ?? "2026-12-05";
-const pref = process.env.PREF ?? "food and walking, a slow pace";
+const currency = process.env.CURRENCY ?? "USD";
 const out = process.env.OUT ?? "shots/real-375.png";
 const browser = await chromium.launch({ channel: "chrome" });
 const page = await browser.newPage({ viewport: { width: 375, height: 900 } });
@@ -15,7 +15,7 @@ await page.waitForSelector(".combo-option", { timeout: 15000 });
 await page.locator(".combo-option").first().click();
 await page.fill("#start", start);
 await page.fill("#end", end);
-await page.fill("#preference", pref);
+await page.selectOption("#currency", currency);
 
 const started = Date.now();
 await page.click('button[type="submit"]');

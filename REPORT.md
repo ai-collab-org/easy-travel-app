@@ -95,3 +95,224 @@ Written 26 November 2026 (revised after the DeepSeek key was added). Sources: `P
 - Vercel project: `easy-travel-app`, framework preset Next.js, Node 26.x, region iad1.
 - Auto-deploy: the Git repository is connected, so every push to `main` builds a production deployment.
 - Hobby-plan note: a **private** repository owned by an organisation could not be connected on Hobby (HTTP 409). The repo was made public to use the free plan.
+
+## 1 Dec 2026 — real-time hotels: documents updated, not yet built
+
+**Scope:** the member asked for live Nuitee hotel prices/availability, plus travellers (adults, children with ages), rooms, work/leisure purpose, checkbox preferences (no free text) and nationality. `PRD.md` (Rev 8), `TECH-STACK.md` (v2) and `IMPLEMENTATION-PLAN.md` (Phase D) are updated; `lib/`, `app/` and `components/` are unchanged.
+
+**Status per part**
+
+- PRD v8: DONE. Q16–Q26 and D22–D32 recorded; Q2/Q8/Q15b/§4–§8 annotated. Evidence: `grep -c "^\*\*Q16 " PRD.md` → 1 (and the same heading pattern is present once for Q17–Q26); `grep -c "^\*\*Q26 "` → 1.
+- Tech stack v2: DONE. C3/C9/C10, §2 routes, §3.5 schema additions, §3.10/3.12/3.14/3.15, §3.19 integration, §5 Nuitee row, §9 test log. Evidence: `grep -n "### 3.19" TECH-STACK.md` → one line; `grep -n "^## "` shows §4–§9 present once each.
+- Implementation plan v2: DONE. Phase D Steps 11–16 with phone gates, verify lines, exit criteria, build-status rows NOT STARTED. Evidence: `grep -n "^### Step 1[1-6]" IMPLEMENTATION-PLAN.md` → six headings.
+- Hotel feature: **NOT STARTED.** No code, no migration, no UI yet.
+
+**Sandbox evidence (1 Dec 2026, this machine, supplied `sand_` key)**
+
+- `GET /data/places?textQuery=Paris` → 200, multiple `placeId`s. `type=CITY` → 500; `type=locality` → 200.
+- `GET /data/hotels?placeId=…&limit=8` → 200, 8 hotels with name, stars, rating, address, lat/lon, photo.
+- `POST /hotels/rates` (2 rooms: 2 adults + child age 8, and 2 adults; USD; `guestNationality=IN`; 15–17 Jan 2027) → 200, offer IDs, totals USD 903.53 and 1518.65.
+- `POST /hotels/rates` by `placeId` with `includeHotelData=true` → 200, 5 hotels, response keys only `hotelId`, `roomTypes`, `et` — no hotel content; content must be merged via `GET /data/hotels?hotelIds=…` (→ 200, 2 hotels).
+- `POST /rates/prebook` with one offer ID → 200, `prebookId`, final price USD 1807.06, `priceDifferencePercent: 0`, nothing booked.
+- `connect.nuitee.com` → 307 to `/login`; the API host is `https://api.liteapi.travel/v3.0`.
+
+**Claims ledger (new)**
+
+| Claim | Evidence |
+|---|---|
+| All four requested Nuitee steps work with the supplied key | `curl` outputs above, all 200 |
+| Rates responses do not include hotel content in sandbox | keys printed: `hotelId,roomTypes,et` |
+| Prebook does not require guest data | request body sent `{offerId, usePaymentSdk:false}` only → 200 |
+| No booking/payment code exists | `grep -rn "rates/book" app lib components` → 0 matches; the only "booking" text hits are disclaimers in `lib/export.ts` and `components/PlanView.tsx` |
+| No Nuitee code exists yet | `grep -rn "liteapi\|HOTEL_API_KEY" app lib components` → 0 matches |
+| No hotel UI or migration has been added | `git status` shows docs only (plus git-ignored env/`.vercel` artefacts) |
+| Sandbox prices are not bookable | Nuitee docs/PRD Q24; not independently tested |
+| Rates/prebook per-call pricing | UNVERIFIED — not read on a vendor page |
+
+**What I would tell the next person**
+
+- Read PRD Q16–Q26 and TECH-STACK §3.19 before writing any hotel code; the merge step (`/data/hotels`) is not optional in sandbox.
+- The key is server-only; never prefix it `NEXT_PUBLIC_`.
+- Show the sandbox note next to prices while `sand_` is in use; swap to a live key before real users.
+- Children need ages, not a count; the occupancy array shown to the user must be the array sent.
+- Do not let the model name or price a hotel; the schema must have no hotel field.
+
+## 1 Dec 2026 (later) — hotel/room photos and Excel-or-PDF: documents updated, not built
+
+**Scope:** real Nuitee hotel and room photos with a click-to-expand popup, and the plan downloadable as Excel or PDF with the traveller choosing. `PRD.md` is Rev 9 (Q27–Q33, D33–D39); `TECH-STACK.md` is v3 (§3.11 documents, §3.20 gallery, §7.9–7.10, §9 evidence). `IMPLEMENTATION-PLAN.md` was deliberately **not** changed in this update (the earlier Phase D text remains) — the member asked for questions and feasibility first.
+
+**Feasibility, checked against the sandbox on 1 Dec 2026**
+
+- `GET /data/hotel?hotelId=lp1beec` → 200; **57** `hotelImages`; **7** `rooms` with `photos[]`; 4 photos on the cheapest room.
+- The rate's `mappedRoomId` (`620438`) matched the room ID in hotel details ("Classic Double Room"), so an offer can display its own room photos.
+- Both tested image URLs → `200 image/jpeg` (493,837 and 334,316 bytes).
+- PDF: feasible server-side with `pdf-lib` (pure JS, no headless browser); **not yet run**. A4 portrait, text plus one image, bounded work. Marked UNVERIFIED until a generated file is opened.
+- Excel: existing `.xlsx` route works; stays text-only with hotel details.
+- Risks: supplier image terms not read (PRD §8); a photo URL may later 404 (labelled fallback); PDF typography uses a standard font unless a licensed brand font is supplied.
+
+**Status per part**
+
+- PRD Rev 9: DONE. `grep -c "^\*\*Q27 "` … `Q33` → 1 each; D33–D39 present; metrics 17–20 added.
+- Tech stack v3: DONE. `grep -n "### 3.20"` → one section; `### 3.11` renamed to documents; §7.9/§7.10 present.
+- Implementation plan: **UNCHANGED BY DESIGN**, awaiting approval of Rev 9.
+- Photo gallery, popup, PDF route: **NOT STARTED.**
+
+**Claims ledger additions**
+
+| Claim | Evidence |
+|---|---|
+| Hotel details provide hotel and room photos | `GET /data/hotel` → 200; 57 hotel images, 7 rooms |
+| Rate → room photo mapping works | rate `mappedRoomId` `620438` equals room id with 4 photos |
+| Photos are fetchable | two URLs → 200 image/jpeg |
+| PDF is feasible without a browser | library capability assessment; `UNVERIFIED` until built and opened |
+| No gallery/PDF code exists | `grep -rn "pdf-lib\|/data/hotel" app lib components` → 0 matches |
+
+## 1 Dec 2026 (implementation plan) — Phase E added
+
+**Scope:** after Rev 9 was accepted, `IMPLEMENTATION-PLAN.md` was updated with **Phase E — photos and both downloads**, Steps 17–20, and its status table now lists them as NOT STARTED.
+
+- Step 17 — photo route, gallery, mapped-room photos and accessible dialog (~60 min).
+- Step 18 — PDF route with `pdf-lib`, A4 portrait, one hotel photo or labelled placeholder, labels on every page (~60 min).
+- Step 19 — two download buttons, Excel hotel details, no offer IDs or booking links (~30 min).
+- Step 20 — photo/download audit, deploy and report (~40 min).
+
+Each step has a phone-visible "See" line and a "Verify" line that can fail. Phase E exit criteria and the drop/never-drop list were extended; the plan total now reads ~380 + ~325 (D) + ~190 (E) minutes. No application code changed.
+
+**Evidence:** `grep -n '^### Step 1[7-9]' IMPLEMENTATION-PLAN.md` → 3 headings; `grep -n '^### Step 20'` → 1; `grep -n 'Phase E exit criteria'` → 1. `npm test` → 21/21 pass.
+
+## 1 Dec 2026 — Phase D and E built and run locally
+
+**Status per part**
+
+- Database migration: DONE. `apply_migration` added `place_id`, adults, children_ages, rooms, purpose, preferences, nationality, hotel. Evidence: `list_tables` shows all columns and checks; 14 rows, 1 with a hotel.
+- Form v2: DONE. Playwright filled 2 adults + child age 8 + 2 rooms; summary read "Room 1: 1 adult + 1 child (8) · Room 2: 1 adult"; no textarea exists.
+- Nuitee places: DONE. `GET /api/locations?q=Paris` → 200 with Paris/France and four US towns, each with a `placeId`.
+- Live hotel list: DONE. `POST /api/hotels/search` (Paris, 15–17 Jan 2027, 2 rooms) → 200, **10 offers**; first card "Grand Hôtel Du Palais Royal", image loaded (`naturalWidth > 0`), total `$4,493`.
+- Photos + dialog: DONE. `/api/hotels/photos?hotelId=lp1beec` → 12 hotel photos and 7 room groups (room 620438 has 4). Browser gallery showed **14 thumbs** (12 hotel + 2 for the mapped room); viewer opened "1 of 14".
+- Prebook: DONE. "Select & verify price" → verified badge, **USD 4,492.96 total, 3 nights, about USD 1,497.65 per night**, sandbox note shown; snapshot stored on the plan row.
+- Plan v2: DONE. Real model produced 3 days for Paris with no hotel field; daily label "Est. daily spend · per person/day · excl. hotel"; weather days beyond the window labelled unavailable.
+- Excel: DONE. `/api/export/<id>?format=xlsx` → 200, 9,689 bytes, magic `504b`; sheets `Itinerary,Notes`; hotel block rows 5–10; notes contain the estimate/exclusion labels.
+- PDF: DONE. `?format=pdf` → 200, 39,831 bytes, magic `%PDF-`; rendered all **2 pages** and read them: embedded hotel photo, every day, estimate/exclusion labels, sandbox note, photo credit, page numbers.
+- Downloads hygiene: DONE. No `offerId`, `prebookId` or offer token found in the `.xlsx` strings or PDF binary.
+- Phone: DONE. 375 px reload → `overflow:false`, minimum control height **44 px**.
+- Tests/build: DONE. `npm test` → **37 tests, 37 pass, 0 fail**; `npm run build` → compiled, TypeScript clean.
+- Demo data: DONE. `lib/demo.ts` deleted; database `source` values are all `model`; test rows created during this build were deleted, keeping one verified Paris plan.
+
+**What broke and how I fixed it**
+
+1. Supplier `main_photo` URLs are not all on `static.cupid.travel`; the first policy dropped them, so cards had no image. Fixed by accepting any **public HTTPS** supplier URL and refusing HTTP, local and private hosts; tests updated.
+2. Reusing `HotelSection` state across plans left the new plan's list hidden (`open=false` from the previous plan). Fixed with `key={row.id}` and resetting state per plan id; the full flow then listed 10 offers.
+3. The PDF initially showed "Hotel photo unavailable" because the photo URL was null under the old policy; after the fix the PDF embeds the photo (checked by rendering both pages).
+
+**Claims ledger (implementation)**
+
+| Claim | Evidence |
+|---|---|
+| Hotel search returns live offers | curl + Playwright: 10 offers, real names, photo loaded |
+| Prebook works and is saved | Playwright: verified badge, USD 4,492.96; DB row hotel snapshot |
+| Photos come from Nuitee | API: 12 hotel images, 7 rooms; card `src` on `q-xx.bstatic.com` (supplier CDN) |
+| Both downloads are valid | 200, correct content types, magic bytes, PDF pages rendered and read |
+| No supplier IDs in downloads | `unzip -p … sharedStrings.xml | grep` and PDF binary scan → 0 matches |
+| No demo data | `lib/demo.ts` removed; SQL `source` group → model only |
+| Phone layout | `scrollWidth > innerWidth` false at 375; min control 44 px |
+
+**Not done / UNVERIFIED**
+
+- The full 16-party occupancy audit and 20-trip audits were not run; one real party was exercised plus unit tests.
+- Not deployed to Vercel; local only.
+- Rate limiting, `place_cache` and `gen_error` are still not built.
+- A live Nuitee key was not provided; all prices are sandbox prices with the visible note.
+- `scripts/hotel-smoke.mjs` and a full 10-gallery audit were not run; the real browser flow and API calls stand in.
+
+**Follow-up checks after the first pass**
+
+- Esc now closes the whole photo dialog (previously it stepped back to the grid); Playwright at 375 px: 14 thumbs, `ArrowRight` moved `1 of 14` → `2 of 14`, `Esc` closed, focus returned to the "View photos" button, page overflow false.
+- Supplier IDs are stripped from the client payload for the selected hotel (`offerId` blank, `prebookId` null); the page source no longer contains the offer token. Downloads still contain no IDs.
+- Card photos that fail to load now show a labelled "No photo" tile; gallery thumbs show "Photo unavailable" instead of a broken image.
+
+## 1 Dec 2026 — currency choice and neutral download buttons
+
+**Status per part**
+
+- PRD Rev 10: DONE. Q34 (INR/USD/CAD/AUD/EUR, no conversion), Q35 (both buttons neutral until clicked), D40–D41, A33, metrics 21–22. Tech stack v4 and Implementation Plan Phase F (Step 21) updated.
+- Currency data: DONE. `plans.currency` added with a five-value check; the existing hotel snapshot keys were migrated from `totalUSD/perNightUSD/...` to `total/perNight/...` without data loss.
+- Nuitee currency requests: DONE. Rates for the same stay returned `INR 104,392.89`, `CAD 1,598.86`, `AUD 1,688.11`, `EUR 1,026.46`; an INR prebook returned `price: 104392.89`, `currency: "INR"`, with a `prebookId`.
+- UI: DONE. Form has a "Hotel prices in" dropdown (USD default). A real INR browser run showed `₹91,439` on the hotel card and `₹91,439` after verification. The daily estimate stays labelled USD.
+- Download buttons: DONE. On load both links are `btn btn-ghost`; clicking Excel changes only Excel to `btn btn-selected` (brand fill) and leaves PDF outlined. Screenshot: `shots/download-selected-1280.png`.
+- Exports: DONE. Excel uses `Price: USD 4,492.96 …` / `Hotel prices are live supplier prices in USD`; PDF renders `USD 4,492.96 total`; ISO codes are used because the standard PDF font has no ₹ glyph. The screen uses the currency symbol.
+- Tests/build: DONE. `npm test` → 41 tests, 41 pass, 0 fail; `npm run build` clean; local page 200.
+
+**Claims ledger**
+
+| Claim | Evidence |
+|---|---|
+| All five currencies supported by the sandbox | 4 curl rate calls returned each requested currency; INR prebook matched |
+| Currency is saved on the plan | Migration added `plans.currency`; new rows carry the form value |
+| No conversion exists | Currency is sent to rates/prebook; prebook is refused if its currency differs |
+| INR display works | Playwright run: card `₹91,439`, verified `₹91,439`, per-night `₹45,719` |
+| Buttons start neutral | Browser check: `["btn btn-ghost","btn btn-ghost"]` before click |
+| Clicked button only is coloured | After click: Excel `btn btn-selected` (rgb(18,41,127)), PDF `btn btn-ghost` |
+| Tests/build | 41/41 pass, build clean |
+
+**Not done / UNVERIFIED**
+
+- The full 20-plan currency audit and deployed verification were not run.
+- Live-key currency coverage is untested; only the sandbox was exercised.
+- The temporary INR plan used for the browser check was deleted afterwards; the member-created plans were not touched.
+
+## 2 Dec 2026 — daily currency and budget range: documents only
+
+**Status:** PRD Rev 11, TECH-STACK v5 and Implementation Plan Phase G updated. **No application code changed.**
+
+- Q36: the daily non-hotel estimate is generated in the plan currency (INR/USD/CAD/AUD/EUR), with no FX conversion; label uses symbol + ISO on screen and ISO in files.
+- Q37: optional min/max nightly budget per all rooms, saved with the plan; in-range offers only, hidden count + view-only "Show all offers", one deterministic best-value badge (rating ÷ per-night), nearest offers when none match, no auto-selection.
+- Decisions D42–D44, assumptions A34–A35, metrics 23–24; Phase G Steps 22–23 are marked **NOT STARTED**.
+
+**Evidence:** `grep -c '^\*\*Q36 ' PRD.md` → 1; `grep -c '^\*\*Q37 '` → 1; `grep -c 'D44 '` → 1; `grep -n '^## Phase G' IMPLEMENTATION-PLAN.md` → 1; `grep -n 'v5' TECH-STACK.md` → header.
+
+## 2 Dec 2026 — Phase G built: daily currency and nightly budget range
+
+**Status per part**
+
+- Database: DONE. One additive migration added nullable `budget_min`/`budget_max` with `0 ≤ min ≤ max` and `max > 0` checks, and converted every existing plan day from `costUSD` to `cost`. No rows were deleted; member-created plans were untouched.
+- Daily currency: DONE. A real INR plan showed `₹3,500` and `₹4,000` per person per day labelled `INR`, and the PDF line read `Estimated daily spend: INR 3,500 per person, excluding hotel`. Excel header: `Est. daily spend, INR per person (excl. hotel)`; Notes: `… in INR`.
+- Budget fields: DONE. Form has optional Min/Max per night in the chosen currency with inline validation; values save to the plan and show as `Nightly budget: ₹22,000–₹26,000`.
+- Filter and recommendation: DONE. INR plan with ₹22,000–₹26,000 showed **3 in range / 7 outside**, cards filtered to 3, and one badge `Best value in your range` on Hôtel Malte - Astotel (rating ÷ per-night). "Show all offers" revealed **10** cards, kept the badge, and marked the 7 as `Outside your range`; the saved range did not change.
+- No-match state: DONE. With the saved range set to ₹1–₹2, the page said `No hotels inside your range — showing the nearest offers`, displayed 3 nearest offers, and showed **0** best-value badges.
+- Phone: DONE. At 375 px: no horizontal overflow, both budget fields visible, inputs ~49 px tall.
+- Regression: the existing USD plan still renders `$95` with `per day · USD`; no demo data introduced.
+- Tests/build: DONE. `npm test` → **46 tests, 46 pass, 0 fail**; `npm run build` clean; local page 200.
+
+**What broke and how I fixed it**
+
+- The first Excel test read the workbook with the wrong buffer type under the project's TypeScript version; switched to loading the `ArrayBuffer` directly.
+- The Excel Notes line still said "in the plan currency"; made it name the actual currency, which the test then caught.
+
+**Claims ledger**
+
+| Claim | Evidence |
+|---|---|
+| Daily estimate follows currency | INR flow: `₹3,500`/`₹4,000`; PDF `INR 3,500`; Excel header/notes `INR` |
+| Budget fields validate and save | Schema tests for blank/min/max/pair, min>max, max 0, min −1; DB row held 22000/26000 |
+| In-range filter | 3 cards, `3 inside your range · 7 outside` at ₹22,000–₹26,000 |
+| Recommendation rule | Badge on the 9.2-rated ₹22,529 hotel; deterministic helper tests |
+| Show-all is view-only | 10 cards after click; badge unchanged; the saved budget columns were not updated by the view |
+| No-match state | ₹1–₹2: nearest 3, note shown, 0 badges |
+| Tests/build | 46/46 pass, build clean |
+
+**Not done / UNVERIFIED**
+
+- The full 16-case UI audit and 20-plan audit were not run; unit tests cover blank/min/max/pair/invalid input and the filter/badge rules, and one real INR flow plus one no-match state were exercised.
+- The temporary INR plan was deleted after the run; member plans were left alone.
+- Not deployed; live-key currencies remain unverified.
+
+## 2 Dec 2026 — form layout restructured
+
+The single grid became four labelled sections: **Destination & dates**, **Travellers & rooms**, **Hotel budget**, and **Trip style**. The hotel budget is its own tinted card containing the currency selector and the **Min per night / Max per night** pair on one row.
+
+- Desktop: currency, min and max share one row; min and max are aligned at the same y (`1409.58` each). Mobile: min and max remain side by side at 375 px; the page does not overflow.
+- Standard form styling: sentence-case labels, grouped 3-column traveller row, section numbers, section descriptions, full-width rooms on phone, consistent 48 px fields, action bar separated from inputs.
+- Validation and submit were re-run after the JSX rewrite: an invalid range was refused with “The minimum nightly budget cannot exceed the maximum.”; a valid EUR plan saved with daily `35 €`, budget `500 €–1.000 €`. The test plan was deleted.
+- `npm test` → 46/46 pass; build clean.
+
+Screenshots: `shots/form-1440.png`, `shots/form-375.png`.

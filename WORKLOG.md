@@ -50,3 +50,85 @@ Price audit -> `execute_sql` over summary and sightseeing -> 0 dollar amounts, 0
 
 Final build + tests -> `npm test` 21/21; `npm run build` clean; `.next` removed; one dev server on 3000 -> page 200, `Generated plan` present, `Sample plan` 0.
 
+
+1 Dec 2026 — real-time hotel scope (documents only, no app code yet).
+
+Nuitee places tested -> `curl "/data/places?textQuery=Paris"` with `X-API-Key: sand_…` -> `200` with placeIds; `type=CITY` -> `500`, `type=locality` -> `200`.
+
+Nuitee hotels tested -> `curl "/data/hotels?placeId=…&limit=8"` -> `200`, 8 hotels (names, stars 3–5, ratings 8.1–9.2, photos).
+
+Nuitee rates tested -> `POST /hotels/rates`, 2 rooms (2 adults + child 8; 2 adults), USD, IN, 2027-01-15→17 -> `200`, offer IDs, totals USD 903.53 and 1518.65.
+
+Rates content check -> `POST /hotels/rates` by placeId with `includeHotelData:true` -> `200`, keys `hotelId,roomTypes,et` only; `GET /data/hotels?hotelIds=a,b` -> `200`, 2 hotels. Content merge required.
+
+Nuitee prebook tested -> `POST /rates/prebook` with one offerId -> `200`, `prebookId`, price USD 1807.06, `priceDifferencePercent: 0`; no guest data sent.
+
+Docs updated -> `grep` checks -> PRD Rev 8 with Q16–Q26/D22–D32; TECH-STACK v2 with §3.19; IMPLEMENTATION-PLAN with Phase D Steps 11–16 (NOT STARTED).
+
+Docs-only change verified -> `npm test` -> 21 tests, 21 pass, 0 fail; `git status` -> the three documents, REPORT and WORKLOG modified; no `app/`, `lib/` or `components/` change.
+
+1 Dec 2026 (later) — photos + Excel/PDF scope (documents only, plan untouched).
+
+Hotel detail photos tested -> `curl "/data/hotel?hotelId=lp1beec"` -> `200`, 57 `hotelImages`, 7 rooms with photos.
+
+Room mapping tested -> rate `mappedRoomId=620438` matches room id in detail; room "Classic Double Room" has 4 photos.
+
+Photo URLs tested -> `curl -o /dev/null` on two static.cupid.travel JPEGs -> `200 image/jpeg 493837` and `200 image/jpeg 334316`.
+
+Docs updated -> grep checks -> PRD Rev 9 with Q27–Q33/D33–D39 and metrics 17–20; TECH-STACK v3 with §3.11 documents, §3.20 gallery, §7.9–7.10; IMPLEMENTATION-PLAN unchanged by design.
+
+PDF feasibility -> capability check of `pdf-lib` (pure JS, in-memory bytes) -> planned; not yet generated or opened (`UNVERIFIED`).
+
+Rev 9 docs verified -> `npm test` -> 21 tests, 21 pass, 0 fail; `git status` -> PRD, TECH-STACK, REPORT, WORKLOG changed this update; IMPLEMENTATION-PLAN not edited this update.
+
+Implementation plan Phase E -> added Steps 17–20 (gallery/viewer, PDF route, two downloads, audit) -> `grep -n '^### Step 1[7-9]'` 3 headings, `Step 20` 1, `Phase E exit criteria` 1; `npm test` 21/21 pass; no app code changed.
+
+1 Dec 2026 — Phase D/E implementation.
+
+Migration -> `supabase_apply_migration add_v2_trip_fields_and_hotel_snapshot` -> success; `list_tables` shows place_id, adults, children_ages, rooms, purpose, preferences, nationality, hotel.
+
+Tests -> `npm test` -> 37 tests, 37 pass, 0 fail.
+Build -> `npm run build` -> compiled successfully, TypeScript clean, routes /, /api/export/[id], /api/hotels/photos, /api/hotels/search, /api/locations.
+
+Places -> `curl /api/locations?q=Paris` -> 200, Paris/France plus four US towns with placeId.
+Hotel search -> `POST /api/hotels/search` (Paris, 2027-01-15→17, 2 rooms, child 8) -> 200, 10 offers; first Grand Hôtel Du Palais Royal, photo loaded.
+Photos -> `GET /api/hotels/photos?hotelId=lp1beec` -> 200, 12 hotel photos, 7 room groups (room 620438 has 4).
+
+Browser flow -> `node scripts/v2-flow.mjs` -> plan Paris 3 days; 10 hotel cards; gallery 14 thumbs; verified USD 4,492.96; xlsx 9,689 bytes; pdf 39,831 bytes / 2 pages; phone overflow false, min control 44 px.
+PDF check -> Swift PDFKit render -> 2 pages read; page 1 has embedded hotel photo; page 2 has day 3 and footer.
+Downloads hygiene -> `unzip -p … | grep offerId|prebookId` and PDF binary scan -> 0 matches.
+Demo removal -> `rm lib/demo.ts`; SQL `select source,count(*)` -> model only; test rows deleted except one verified plan.
+
+Gallery keyboard -> `node scripts/gallery-check.mjs f9bb...` -> 14 thumbs, ArrowRight 1→2, Esc closed, focusBack "View photos", overflow false.
+Client payload -> `curl '/?plan=f9bb...' | grep AwJ2MQ` -> 0 matches; selected hotel IDs stripped before hydration.
+
+1 Dec 2026 — currency + neutral download buttons.
+
+Migration -> `add_currency_to_plans` -> success; `plans.currency` check USD/INR/CAD/AUD/EUR; hotel JSON keys migrated totalUSD→total etc.
+Currency rates -> POST /hotels/rates in INR/CAD/AUD/EUR -> 200, totals 104392.89 INR / 1598.86 CAD / 1688.11 AUD / 1026.46 EUR.
+INR prebook -> POST /rates/prebook -> 200, price 104392.89, currency INR, prebookId present.
+Browser INR flow -> `node scripts/currency-flow.mjs` -> card ₹91,439, verified ₹91,439, per-night ₹45,719; test plan deleted after.
+Button states -> `node scripts/buttons-check.mjs <id>` -> before ["btn btn-ghost","btn btn-ghost"]; after Excel "btn btn-selected" rgb(18,41,127), PDF "btn btn-ghost".
+Tests -> `npm test` -> 41 tests, 41 pass, 0 fail; `npm run build` clean; home 200.
+
+2 Dec 2026 — daily-currency + budget-range scope (documents only).
+
+PRD Rev 11 -> Q36/Q37 + D42–D44 + A34–A35 + metrics 23–24 -> `grep -c '^\*\*Q36 '` 1, Q37 1, D44 1.
+TECH-STACK v5 -> daily `cost` in plan currency, budget_min/max, filter/badge rule -> header v5/Rev 11.
+IMPLEMENTATION-PLAN -> Phase G Steps 22–23 added NOT STARTED -> `grep -n '^## Phase G'` 1; no app code changed.
+
+2 Dec 2026 — Phase G implementation.
+
+Migration -> `add_budget_range_and_daily_cost` -> success; budget checks added; existing plan days costUSD→cost.
+Daily currency -> INR flow -> `₹3,500` / `₹4,000` per day labelled INR; Excel `Est. daily spend, INR…`; PDF `INR 3,500` (2 pages).
+Budget filter -> INR plan ₹22,000–₹26,000 -> 3 in range / 7 outside; badge "Best value in your range" on Hôtel Malte; show all -> 10 cards, 7 marked outside, badge unchanged.
+No-match -> budget ₹1–₹2 -> 3 nearest offers, note, 0 badges.
+Phone -> 375 px -> overflow false, budget fields visible, inputs 49 px.
+Tests -> `npm test` -> 46 tests, 46 pass, 0 fail; `npm run build` clean; home 200.
+
+2 Dec 2026 — form layout redesign.
+
+Form -> four sections (Destination & dates, Travellers & rooms, Hotel budget, Trip style); min/max moved into the distinct Hotel budget section.
+Layout check -> `node scripts/form-layout-check.mjs` -> sameRow true, sameRowMobile true, overflow false; min/max at same y (1409.6 desktop; both visible 375).
+Validation/submit -> `node scripts/form-submit-check.mjs` -> "The minimum nightly budget cannot exceed the maximum."; valid EUR plan saved; daily `35 €` labelled EUR; budget meta `500 €–1.000 €`; test plan deleted.
+Tests -> 46 tests, 46 pass; build clean.

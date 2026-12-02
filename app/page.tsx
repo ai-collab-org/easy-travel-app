@@ -57,7 +57,7 @@ export default async function Home({
               <span className="brand-tag">AI itinerary</span>
             </span>
           </div>
-          <span className="header-note">Saved plans · Excel download</span>
+          <span className="header-note">Saved plans · Excel & PDF</span>
         </div>
       </header>
 
@@ -66,9 +66,9 @@ export default async function Home({
           <p className="hero-eyebrow">Easy Travel AI Agent App</p>
           <h1 className="hero-title">Plan the days, not just the destination.</h1>
           <p className="hero-sub">
-            Pick a place and your dates. Get a day-by-day itinerary — stays,
-            meals, travel time, a per-person cost — and download it as an Excel
-            file.
+            Pick a place, your dates and your travellers. Get a day-by-day
+            itinerary, real hotel photos and live prices, then download it as
+            Excel or PDF.
           </p>
         </div>
       </section>
@@ -112,8 +112,8 @@ export default async function Home({
             <a href="https://open-meteo.com/" rel="noreferrer">
               Open-Meteo
             </a>{" "}
-            (CC BY 4.0). Costs are estimates for one person per day, accommodation
-            included. Nothing is booked.
+            (CC BY 4.0). Daily costs are estimates for one person, excluding the
+            hotel. Hotel photos and prices come from Nuitee; nothing is booked.
           </p>
           <p>Easy Travel AI Agent App</p>
         </div>

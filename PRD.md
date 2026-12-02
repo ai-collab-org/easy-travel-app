@@ -1,16 +1,24 @@
 # PRD — Easy Travel AI Agent App
 
-**Status: DRAFT** · Owner: member · Written: 26 November 2026 · Rev 7 (all flagged assumptions confirmed — no decisions outstanding)
+**Status: DRAFT** · Owner: member · Written: 26 November 2026 · Rev 11, 2 December 2026 (daily spend follows currency; nightly budget range and recommendation added — Q36–Q37 recorded; no open decisions)
 
 This document answers exactly one question: **what are we building, and for whom.** It does not answer how.
 
 > **Amendment, 26 Nov 2026 (after the build instruction).** The member asked for the plan to be kept in Supabase so it is still on screen after a refresh, using the publishable browser key. That reverses Q4's "download only, nothing stored" and the stateless decision the tech stack called the most expensive to reverse. Everything else here stands. Recorded as **D21**; §2 Q4 and §5 are annotated, and §4 item 9 now includes the stored copy.
 
+> **Amendment, 1 Dec 2026 (real-time hotels and structured trip inputs).** The member asked for live hotel prices and availability from Nuitee Connect, and for the form to collect travellers (adults and children with ages), rooms, work/leisure purpose, preference checkboxes and nationality — with **no free-text preference**. This supersedes Q2's "weather only", Q8's tier-only hotel, Q15b's accommodation-inclusive daily figure, and Q3b's free-text preference. Hotels now come from live Nuitee offers for the whole stay; the traveller selects one, and Prebook verifies the final price. **Booking and payment remain out of scope (Q22).** Decisions recorded as **Q16–Q26** and **D22–D32**; affected sections are annotated below. The sandbox key supplied by the member was tested on 1 Dec and all four endpoints in the requested flow returned 200 (see `TECH-STACK.md` §9).
+
+> **Amendment, 2 Dec 2026 (daily-spend currency and hotel budget range).** The member asked that the estimated daily spend follow the chosen currency instead of always showing dollars, and that the traveller be able to set a **per-night price range** with the app recommending a hotel based on it. This supersedes Q25's USD-only daily figure (now Q36) and adds Q37. Decisions recorded as **Q36–Q37** and **D42–D44**. Implementation was completed on 2 Dec under Phase G.
+
+> **Amendment, 1 Dec 2026 (currency choice and download-button states).** The member added a hotel-price currency selector — **INR, USD, CAD, AUD or EUR** — and asked that both download buttons start unselected, with colour applied only to the button the traveller actually picks. This supersedes Q15's "USD only" and Q21's USD figures: Nuitee is asked for prices in the chosen currency and returns them in that currency; **no conversion is done by the app**. The sandbox was verified on 1 Dec for all five currencies (rates returned INR 104,392.89, CAD 1,598.86, AUD 1,688.11, EUR 1,026.46; an INR prebook returned INR 104,392.89). Decisions recorded as **Q34–Q35** and **D40–D41**.
+
+> **Amendment, 1 Dec 2026 (hotel and room photos, and a choice of Excel or PDF).** The member asked for real hotel and room photos, a click-to-expand popup, and the plan available as **both Excel and PDF with the traveller choosing the format**. This adds Q27–Q33 and D33–D39. Feasibility was checked against the sandbox on 1 Dec: hotel details returned **57 hotel photos** and **7 rooms with photos**, and a rate's `mappedRoomId` matched the room ID in hotel details, so a specific offer can show its own room photos. Images are public JPEGs on supplier CDNs (Nuitee's `static.cupid.travel` and hotel-brand hosts), typically 0.3–0.5 MB each. PDF generation is feasible server-side with a pure-JS PDF library; no headless browser is needed. The implementation plan is **not yet updated** — it waits for this PRD revision to be accepted.
+
 > **Read §2 first.** Every question is decided, and the five flag-points you were asked to confirm are confirmed: **A15** (a single-day trip is allowed), **A17** ("1 month" = one calendar month from the start date), **A18** (the horizon ends at the last day of the calendar year after next), **A19** (per-day volume is fixed by the sample itinerary), **A21** (the daily figure is for one person, accommodation included). What is left is supply, not decision — §8.
 
 **A note on wording.** Your idea is quoted verbatim in §1, including the product words inside it. Outside quotation marks this document names no technology. One exception: the product name you chose (Q12) contains a word that is also a technology term; it is used only as the name.
 
-**Decided:** Q1 traveler · Q2 weather-only live data · Q3b type-ahead location; only location and dates mandatory · Q4 download only · Q5 day-by-day with hotels, meals, travel time, estimated costs · Q6 one destination · Q7 weather gap → plan continues with a note; total generation failure → generic error, no plan · Q8/8b hotel name/area/price band; sightseeing as generated prose · Q9 current-to-future dates, ≤ 1 month, ≤ next 2 years · Q11 wording chosen by the assistant · Q12 product name **Easy Travel AI Agent App** · Q13 regenerate only · Q15 USD · Q15b cost per person per day; hotel band is budget / mid / premium, no numbers.
+**Decided:** Q1 traveler · Q2 weather + live hotel rates/availability (amended 1 Dec) · Q3b type-ahead location; only location and dates mandatory · Q4 download + Supabase storage · Q5 day-by-day with meals, travel time, estimated non-hotel costs · Q6 one destination · Q7 weather gap → plan continues with a note; total generation failure → generic error, no plan · Q8b sightseeing as generated prose · Q9 current-to-future dates, ≤ 1 month, ≤ next 2 years · Q11 wording chosen by the assistant · Q12 product name **Easy Travel AI Agent App** · Q13 regenerate only · Q15 currency (amended by Q34) · Q16 child ages · Q17 rooms auto-split · Q18 preference checkboxes · Q19 purpose affects plan and hotels · Q20 one live hotel per trip · Q21 real price display · Q22 prebook verify only, no booking · Q23 nationality selector · Q24 sandbox for now · Q25 daily estimate excludes hotel · Q26 checkout day after end · Q27 on-demand hotel and room photos (12 + 4) · Q28 in-page photo popup · Q29 Excel or PDF, two buttons · Q30 A4 PDF with one hotel photo · Q31 text-only Excel with hotel details · Q32 no offer IDs or booking links in downloads · Q33 photo limits, lazy load and labelled failure · Q34 five-currency selector · Q35 neutral download buttons · Q36 daily spend in the plan currency · Q37 per-night budget range and best-value recommendation. *(Q8, Q15, Q15b and Q25's USD-only rule were superseded on 1 Dec / 2 Dec.)*
 **Nothing is open.** Every question and every flagged assumption is confirmed. What remains is supply: a sample itinerary (which fixes the per-day volume, A19) and, only if this is shown outside, brand assets.
 
 ---
@@ -21,13 +29,13 @@ This document answers exactly one question: **what are we building, and for whom
 **Decided (Q12): the product is called Easy Travel AI Agent App.** Cost of the name: "Agent" still promises it acts on your behalf, while the product only produces a plan — so the first thing a user expects is a booking they will not get. The word "Easy" raises the bar on the first screen: any friction at all contradicts the name. Spelling is now fixed, so it can appear in public.
 
 **"call tools to get some info like weather, local sightseeing and hotels might be from google"**
-**Decided (Q2): only weather is live.** Hotels and sightseeing come from the assistant's knowledge. Cost: the app cannot verify a hotel, a price, or an opening time, so every place claim is a suggestion — and Q11 hands the wording of that warning to the assistant, so it must be checked rather than trusted.
+**Decided (Q2): only weather is live.** Hotels and sightseeing come from the assistant's knowledge. Cost: the app cannot verify a hotel, a price, or an opening time, so every place claim is a suggestion — and Q11 hands the wording of that warning to the assistant, so it must be checked rather than trusted. *(Amended 1 Dec: hotels and their prices are now live via Nuitee — Q20. Sightseeing remains generated and unverified.)*
 
 **"(tool call only to weather app)"**
 This contradicted the sentence before it. **Decided (Q2): this parenthesis rules.** Cost: one integration, and a freshness risk no integration can fix (A12).
 
 **"think and generate itinerary (LLM only no external tool call)"**
-Generation reasons over what was gathered plus what it knows. **With Q5 and Q15b, that includes the costs**: money is generated too — no price feed. Cost: every figure is an estimate, and the only structured money is a tier band, not a number.
+Generation reasons over what was gathered plus what it knows. **With Q5 and Q15b, that includes the costs**: money is generated too — no price feed. Cost: every figure is an estimate, and the only structured money is a tier band, not a number. *(Superseded 1 Dec: hotels now come from a live price feed — Q20 — and only the daily non-hotel spend is generated — Q25.)*
 
 **"save in excel file (save the suggestion by agent)"**
 **Decided (Q4): the traveler downloads the plan** and, per the 26 Nov amendment, it is also saved so it survives a refresh. No operator log, no account. Cost: one button, one file per plan, and a saved list that anyone holding the publishable key could read or delete.
@@ -39,7 +47,7 @@ The word "agent" hinted an operator record. **Q1 and Q4 settle it against that r
 **Decided (Q3b, Q9): location from a type-ahead list, dates from a picker, only those two mandatory.** Cost: no misspellings and no unresolvable places, so that failure disappears — but it depends on a place-search source behind the dropdown. The stack that follows supplies one, so no hand-maintained list is needed. Dates are bounded to current-or-future, at most a calendar month, at most two calendar years ahead. Preference is optional, so the app must produce a good plan with none at all.
 
 **"generate a travel itinirary for the user"**
-**Decided (Q5, Q8b, Q15b): day by day only**, with a hotel suggestion (name, area, tier band), meals, travel time, an estimated cost **per person per day**, and sightseeing as generated prose. Cost: five things per day, three of them estimates, plus free-form text that must still avoid prices, availability, and current opening times.
+**Decided (Q5, Q8b, Q15b): day by day only**, with a hotel suggestion (name, area, tier band), meals, travel time, an estimated cost **per person per day**, and sightseeing as generated prose. Cost: five things per day, three of them estimates, plus free-form text that must still avoid prices, availability, and current opening times. *(Amended 1 Dec: the hotel is now one live offer selected by the traveller — Q20 — and the daily estimate excludes it — Q25.)*
 
 **"for the user"**
 **Decided (Q1): a traveler planning their own trip.** No accounts, one screen, one person's plan.
@@ -55,9 +63,9 @@ All questions are answered. Each decision is recorded with what it removed from 
 
 **Q1 — Audience → THE TRAVELER.** No login, no client records, one screen; the downloaded file is theirs.
 
-**Q2 — Live sources → WEATHER ONLY.** No verified hotels, no availability, no live prices, no current hours; all place items are suggestions; knowledge has a cutoff (A12).
+**Q2 — Live sources → WEATHER AND HOTEL RATES/AVAILABILITY (amended 1 Dec).** *(Original: weather only. Superseded by Q20.)* Live weather remains; hotel names, prices and availability now come from Nuitee Connect for the selected stay. Sightseeing knowledge is still generated and unverified; no live opening hours, routing, flights or events.
 
-**Q3b — Inputs → LOCATION FROM A TYPE-AHEAD LIST; ONLY LOCATION AND DATES MANDATORY.** *(Superseded Q3's free text.)* No unresolvable locations; preference optional; the dropdown is fed by a place search, so no hand-maintained list is required.
+**Q3b — Inputs → LOCATION FROM A TYPE-AHEAD LIST; ONLY LOCATION AND DATES MANDATORY.** *(Superseded Q3's free text.)* No unresolvable locations; the dropdown is fed by a place search with a `placeId`, so no hand-maintained list is required. The preference is no longer free text: it is a checkbox set (Q18).
 
 **Q4 — Save → DOWNLOAD, AND NOW ALSO STORED.** *(Superseded by the 26 Nov amendment.)* The plan is downloaded and also saved in Supabase so it survives a refresh. There is still no account: every saved plan is anonymous. Q10 closes as "the traveller only" for the download; the saved list is a new, anonymous history.
 
@@ -70,9 +78,9 @@ All questions are answered. Each decision is recorded with what it removed from 
 - **The plan itself cannot be produced** (the generator fails or returns something unusable) — the app shows "Application is not able to cater your request" and no plan.
 Field validation for the two mandatory inputs stays specific (A16). Consequence, and a good one: the app works for any date in Q9's window, at the cost of a visible gap in weather coverage. The gap is now a first-class state to design and test, not an error path.
 
-**Q8 / Q8b — Hotels: name, area, price band. Sightseeing: generated prose.** Availability not needed. Forbidden for both: verified price, availability, "open now", current opening hours.
+**Q8 / Q8b — Hotels: name, area, price band. Sightseeing: generated prose.** *(Q8 superseded 1 Dec by Q20–Q22.)* Hotels are now live Nuitee offers with a real price in the chosen currency, not a tier. Sightseeing stays generated prose. Still forbidden for sightseeing: verified price, availability, "open now", current opening hours.
 
-**Q9 — Dates: current or future only, range ≤ 1 month, no further than the next 2 years.** Edges confirmed: a single-day trip is allowed; "1 month" means no longer than one calendar month from the start date; the horizon ends at the last day of the calendar year after next (A15, A17, A18).
+**Q9 — Dates: current or future only, range ≤ 1 month, no further than the next 2 years.** Edges confirmed: a single-day trip is allowed; "1 month" means no longer than one calendar month from the start date; the horizon ends at the last day of the calendar year after next (A15, A17, A18). The hotel stay uses the same start and end dates, with checkout the day after the end date (Q26).
 
 **Q11 — Trust wording chosen by the assistant.** Recorded as given. Consequence: wording varies per plan, so "every cost is labelled an estimate" is a property we must **check on every output**, not one guaranteed by design. If you ever want the warnings fixed and only the prose generated, that is a small change — the only place this document pushes back.
 
@@ -80,9 +88,58 @@ Field validation for the two mandatory inputs stays specific (A16). Consequence,
 
 **Q13 — Regeneration → REGENERATE ONLY, NO EDITING.** The traveller changes inputs and generates again; the new plan becomes the one on screen. *(After the 26 Nov amendment, the previous plan is no longer destroyed: it stays in the saved list.)* Nothing can be edited.
 
-**Q15 — USD only.** One currency, no conversion.
+**Q15 — Currency → CHOSEN AT PLAN TIME (superseded 1 Dec by Q34).** *(Original: USD only, no conversion.)*
 
-**Q15b — Cost per person per day; hotel band is budget / mid / premium, no numbers.** Consequences: every day carries one USD estimate per person; the hotel is never shown with a numeric price, so the daily figure is the only number the traveler sees. The figure is confirmed to be the total for one person for that day, **accommodation included** (A21), so the label under it must say so. One risk remains: "budget / mid / premium" has no stated thresholds, so "mid" is relative and unverifiable (A22).
+**Q15b — Cost per person per day; hotel band is budget / mid / premium, no numbers.** *(Superseded 1 Dec by Q20, Q21 and Q25.)* The daily figure is now an estimated **non-hotel** spend per person per day (meals and local transport), labelled as excluding the hotel. The hotel is shown with its real Nuitee total for the stay in the chosen currency and a per-night equivalent (Q21, Q34). The only numbers the traveller sees are: real hotel price, real prebook price, and the estimated daily non-hotel spend.
+
+**Q16 — Children's ages → ONE AGE PICKER PER CHILD (0–17).** Nuitee prices by age and requires the ages array; a count alone cannot be sent. The form asks for the number of children first, then one dropdown per child. If a child's age is missing, the form refuses submission. *(Evidence: sandbox `/hotels/rates` accepted `children: [8]` and returned a priced offer.)*
+
+**Q17 — Rooms → AUTO-SPLIT, WITH A VISIBLE SUMMARY.** The user enters the number of rooms, adults and children. The app distributes adults as evenly as possible, keeps the children in rooms, and displays e.g. "Room 1: 2 adults + 1 child (8); Room 2: 2 adults". Limits: **1–5 rooms, 1–9 guests, and no more rooms than adults** (every room needs at least one adult). No per-room editor. The exact occupancies sent to Nuitee are shown back to the user before search.
+
+**Q18 — Preference → CHECKBOXES, NO FREE TEXT.** Interests (multi-select): Food & drink, Museums & art, History, Nature & outdoors, Nightlife, Shopping, Family-friendly, Relaxation. Pace (single select): Relaxed / Balanced / Packed. The traveller may choose none and still generate a plan. No textarea and no free-text field remains anywhere in the form.
+
+**Q19 — Purpose of travel → ITINERARY AND HOTEL RANKING.** One choice: Leisure or Work. Leisure favours later starts and central, high-rated hotels. Work favours efficient days, quieter hotels and notes workspace or late check-in only where the live hotel data supports it. The purpose never invents facts.
+
+**Q20 — Hotels → ONE HOTEL PER TRIP, CHOSEN BY THE TRAVELLER FROM LIVE OFFERS.** After the form, the app searches Nuitee for the destination, dates and occupancy and shows up to 10 live offers with photo, stars, rating, address and total stay price. The traveller selects one. Every day of the plan references that hotel; there is no model-invented hotel and no hotel tier. A plan can be generated before a hotel is chosen; the hotel appears as "not selected yet" until chosen.
+
+**Q21 — Hotel price display → STAY TOTAL + PER NIGHT, IN THE CHOSEN CURRENCY.** The main figure is the Nuitee `retailRate.total` for all rooms and the whole stay, in the currency chosen for the trip (Q34). Beneath it: "about X per night", computed from the same total and night count and labelled as an average. A line states taxes/fees exactly as returned by Nuitee. **The app never converts**: Nuitee is asked for the chosen currency; if it cannot return that currency, no price is shown.
+
+**Q22 — Prebook → VERIFY THE SELECTED OFFER ONLY.** Selecting "Verify price" calls Nuitee Prebook for the chosen `offerId` and shows the confirmed price and availability. If the price changed, the new price is shown with a plain note. **No booking is created, no payment is taken, no guest names, emails, phone numbers or documents are collected.** This closes the original "no booking" exclusions and keeps them closed.
+
+**Q23 — Guest nationality → COUNTRY SELECTOR, DEFAULT INDIA (IN).** Nuitee requires `guestNationality`. The form shows a country dropdown defaulting to India and sends the ISO 2-letter code. Changing it changes the rates request.
+
+**Q24 — Environment → SANDBOX KEY FOR NOW.** The supplied `sand_…` key is used locally and in the deployed app. Sandbox inventory and prices are test data and are not bookable. While the sandbox key is in use, the hotel section carries a visible **"Sandbox rates — not bookable"** note next to the prices; the note is not optional, because showing test prices without it would be false. Production use requires a live Nuitee key, which is a configuration change, not a rebuild.
+
+**Q25 — Daily cost → EXCLUDES THE HOTEL, IN THE PLAN'S CURRENCY.** *(Currency amended by Q36.)* `costUSD` becomes `cost` — an "estimated daily spend per person, excluding hotel": meals and local transport only. It is generated in the currency chosen on the form (INR/USD/CAD/AUD/EUR) and labelled with that currency's symbol and ISO code. The label changes on screen and in both files. The real hotel price is never summed into this estimate, so the two cannot double-count.
+
+**Q26 — Hotel checkout → THE DAY AFTER THE END DATE.** The end date is the last day of the trip, and the stay runs from check-in on the start date to check-out the next morning after the end date. A 1–10 Dec trip is check-in 1 Dec, check-out 11 Dec, and **10 nights**. Guard: a single-day trip is one night.
+
+**Q27 — Photos → REAL NUITEE HOTEL AND ROOM PHOTOS, LOADED ON DEMAND.** Each hotel card uses the Nuitee `main_photo`. Opening a hotel's gallery fetches `/data/hotel` once and shows up to **12** of its `hotelImages`; the selected offer additionally shows up to **4** photos of the room its `mappedRoomId` points to. The gallery is cached for 5 minutes per hotel. If the mapped room has no photos, the hotel photos remain and the room line says "Room photos unavailable". The app does not store, rehost or resize the photos; it displays the URLs Nuitee returns. Credit "Photos: Nuitee" appears in the gallery and in the PDF's photo credit line.
+
+**Q28 — Photo viewer → AN IN-PAGE POPUP, NOT A NEW TAB.** Clicking or tapping any photo opens a modal dialog showing a larger version, its caption (or the room name), a position counter, previous/next controls and a close button. `Esc` closes it, arrow keys move between photos, focus returns to the thumbnail that opened it, and the background does not scroll while it is open. Every photo has alt text from Nuitee's caption or the room name; a photo with neither gets a plain "Hotel photo" / "Room photo" label. It works at 375 px with touch-sized controls.
+
+**Q29 — Downloads → EXCEL OR PDF, CHOSEN BY THE TRAVELLER.** The plan screen shows two buttons, "Download Excel" and "Download PDF". **Both start unselected (identical secondary styling); only the button the traveller clicks takes the filled brand colour.** Both produce the same plan and the same labels; only the format differs. There is no format dialog and no automatic choice. A failed download shows a specific error and changes nothing on screen.
+
+**Q30 — PDF → A4 PORTRAIT, FULL PLAN, ONE HOTEL PHOTO.** The PDF carries the same sections and labels as the Excel sheet: trip summary, selected hotel (name, address, price, per-night average, verified time), each day's meals, travel time, non-hotel estimate, sightseeing and weather (including the gap sentence). It is A4 portrait, uses the product's colours for the cover and headers, and repeats the estimate/live-price labels and attribution on every page. It embeds **one photo: the selected hotel's main photo**. If that image cannot be fetched, the PDF is still generated with a clear "Hotel photo unavailable" placeholder; a missing image never fails the download. No offer ID and no booking link appears (Q32).
+
+**Q31 — EXCEL → TEXT-ONLY, WITH HOTEL DETAILS.** The Excel file keeps its current text layout and does **not** embed photos. It gains the selected hotel's name, address, total price, per-night average and verified time, with the same labels as the PDF. No offer ID and no booking link appears (Q32).
+
+**Q32 — DOWNLOADS → NO OFFER IDS OR BOOKING LINKS.** Neither file contains the Nuitee `offerId`, `prebookId`, hotel URL or any booking link. It contains the hotel name, address, price, per-night average and the time the price was searched/verified. This keeps internal supplier identifiers out of a file the traveller may share.
+
+**Q33 — PHOTO LIMITS AND FAILURE.** At most 12 hotel photos and 4 room photos load per gallery; the rest stay on Nuitee. If hotel details fail, the card still shows its `main_photo` and the gallery shows "More photos are unavailable right now" rather than an empty box. Photos load lazily as the gallery opens, never as part of the initial plan render.
+
+**Q34 — Currency → FIVE OPTIONS, CHOSEN BEFORE THE PLAN IS BUILT.** The form offers a dropdown: **INR, USD, CAD, AUD, EUR** (default USD). The choice is saved with the plan and sent to Nuitee on every hotel rates and prebook call; every hotel figure on screen, in the Excel and in the PDF uses that currency, with the ISO code shown beside it. The app does **no conversion** and accepts no price Nuitee returns in another currency. The daily non-hotel estimate is generated in that same currency (Q36). Changing currency means generating a new plan.
+
+**Q35 — Download buttons → NO DEFAULT SELECTION.** Both buttons render as secondary (outlined) controls. Clicking one applies the filled brand colour to that button only; the other remains outlined. No button is highlighted on page load, and the selection is not a recommendation of a format.
+
+**Q36 — Daily estimate → GENERATED IN THE CHOSEN CURRENCY.** The model is told the plan's currency (ISO code) and must estimate meals and local transport in it; the app does **no FX conversion**. The figure is stored as an amount plus the plan currency, shown with the currency symbol and ISO code on screen, and with the ISO code in Excel and PDF. It remains an estimate, not a quote. If the model's number looks implausible for that currency, the label still says it is an estimate; the app does not silently convert or clamp it.
+
+**Q37 — Hotel budget range → MIN/MAX PER NIGHT, SET IN THE FORM, WITH A BEST-VALUE RECOMMENDATION.** The form gains optional **minimum** and **maximum** nightly price fields in the chosen currency (blank = any). The basis is the **total for all rooms divided by nights**, i.e. the same "about X per night" shown on each hotel. Both fields are numeric and validated (≥ 0, max > 0, min ≤ max); there is no free text. The range is saved with the plan; changing it means generating a new plan.
+
+- Live offers inside the range are shown; out-of-range offers are hidden with a line such as "6 offers outside your range" and a **"Show all offers"** view-only button. Showing all does **not** change the saved range or the recommendation.
+- Inside the range, the app marks **one** hotel "Best value in your range": highest rating per unit of per-night price (rating ÷ per-night); ties go to the higher rating, then the lower total. If no hotel has a rating, the cheapest in range is marked instead. The badge is a recommendation, **not** an automatic selection; the traveller still clicks Select & verify.
+- If **no** hotel falls inside the range, the app does not invent one: it says "No hotels inside your range" and shows the nearest offers above and below, with the same view-only "Show all offers" option. No "Best value" badge is shown for a range with no match.
+- With both fields blank, there is no filter and the best-value badge is chosen across all offers.
 
 ---
 
@@ -90,11 +147,11 @@ Field validation for the two mandatory inputs stays specific (A16). Consequence,
 
 **Primary: the leisure traveler planning one trip for themselves.**
 
-- **What they are trying to get done:** turn a vague idea — "five days in Lisbon in March, I like food and walking" — into a day-by-day plan with places, meals, travel time, and a rough per-person USD cost, they trust enough to use.
-- **What they bring:** a destination from a list, dates from a picker, optionally a preference.
-- **What they fear:** the same ten attractions everyone gets; a plan that ignores weather; wasted days; a hotel priced differently from its band; an estimate read as a quote; and — after Q13 — regenerating and losing the plan they preferred.
-- **What success feels like:** they read the plan once, think "yes, I'd do that", and download it.
-- **Why they would abandon:** a dead end at "Application is not able to cater your request" when generation itself fails (Q7); a plan that quietly implies weather it does not have; or any moment where the app sounds certain about what it cannot know. A clearly labelled weather gap is acceptable to them; a silent or invented one is not.
+- **What they are trying to get done:** turn a vague idea — "five days in Lisbon in March, food and walking, two of us" — into a day-by-day plan with places, meals, travel time, and a rough non-hotel spend in their chosen currency, plus a real hotel whose price they can verify — a plan they trust enough to use, with a hotel they trust enough to shortlist.
+- **What they bring:** a destination from a list, dates from a picker, adults, children and their ages, rooms, work/leisure, preference checkboxes, and a nationality.
+- **What they fear:** the same ten attractions everyone gets; a plan that ignores weather; wasted days; a hotel price that changes or is stale; a sold-out hotel shown as available; fees hidden until the end; a hotel that looks nothing like its photos; photos that will not open or are too small to judge; an estimate read as a quote; and — after Q13 — regenerating and losing the plan they preferred.
+- **What success feels like:** they read the plan once, browse a hotel's real photos at full size, choose a hotel whose price they verified, think "yes, I'd do that", and download the plan in the format they want.
+- **Why they would abandon:** a dead end at "Application is not able to cater your request" when generation itself fails (Q7); a hotel search that shows no offers without saying why; a price that differs silently from what prebook confirms; a photo gallery that is empty, slow or cannot be enlarged; a download that produces an empty, broken or unopenable file; a plan that quietly implies weather it does not have; or any moment where the app sounds certain about what it cannot know. A clearly labelled weather gap is acceptable to them; a silent or invented one is not.
 
 **Secondary — the first-time viewer in a demo.** One clean run decides their view; hence §7 measures a complete run.
 
@@ -106,21 +163,27 @@ Field validation for the two mandatory inputs stays specific (A16). Consequence,
 
 **In scope:**
 
-1. One screen with a location type-ahead, a date picker, and an optional preference field.
-2. Validation refusing a submission missing location or dates, with a specific reason for each; the preference is never required; dates outside Q9's window are refused.
-3. A live weather lookup for the selected location and every date inside the live forecast window — **the only live lookup (Q2)**. Dates beyond it are a labelled gap (Q7), not an error.
-4. A day-by-day itinerary from the inputs plus whatever weather is available, using the assistant's knowledge for everything else. Each day carries: hotel (name, area, budget/mid/premium), meals, travel time, one estimated **USD cost per person for that day, accommodation included**, and generated sightseeing prose.
-5. Regenerate: change inputs, generate again, new plan replaces the shown one. No editing.
-6. Every cost labelled an estimate; the hotel shown as a tier only, never a number.
-7. Confidence labels for place items and costs, in assistant-chosen wording, verified on every plan.
-8. "Application is not able to cater your request" with no plan only when the itinerary cannot be generated at all; a day without weather never triggers it, and instead carries "Weather information is not available for these dates" (Q7).
-9. A download button producing one file per plan, with the same itinerary and labels as the screen, plus a saved copy so the plan is still there after a refresh (26 Nov amendment).
-10. Works on a phone, one column.
+1. One screen with a location type-ahead, a date picker, adults, children (with one age picker per child), rooms, work/leisure, preference checkboxes (interests + pace), and a nationality selector. No free-text preference exists.
+2. Validation refusing a submission missing location, dates, adult count, a child age, or a nationality, with a specific reason for each; refusing parties over 5 rooms or 9 guests; dates outside Q9's window are refused. Interests and pace are optional.
+3. A live weather lookup for the selected location and every date inside the live forecast window; dates beyond it are a labelled gap (Q7), not an error.
+4. A live Nuitee hotel search for the destination, stay dates and occupancy, showing up to 10 offers with photo, stars, rating, address and total stay price in the chosen currency; the list is filtered to the traveller's optional nightly range, one in-range hotel is marked best value, and the traveller selects one. One hotel per trip (Q20, Q37).
+5. Real photos: up to 12 Nuitee hotel photos per gallery, loaded on demand, plus up to 4 photos of the selected offer's mapped room; every photo opens in an in-page modal with caption, previous/next, keyboard support and a close control (Q27, Q28, Q33).
+6. A Prebook verification of the selected offer, showing the final price and availability; if the price moved, the new price is shown with a plain note. No booking, no payment, no guest personal data (Q22).
+7. A day-by-day itinerary from the inputs plus whatever weather is available, using the assistant's knowledge for places and meals. Each day carries: meals, travel time, one estimated **non-hotel spend per person for that day in the chosen currency**, and generated sightseeing prose. The selected hotel applies to every day.
+8. Regenerate: change inputs, generate again, new plan replaces the shown one. No editing.
+9. Every estimate labelled as an estimate; the hotel price shown as live, with its stay total, per-night average and the taxes/fees exactly as returned by Nuitee.
+10. Confidence labels for place items and costs, in assistant-chosen wording, verified on every plan.
+11. "Application is not able to cater your request" with no plan only when the itinerary cannot be generated at all; a day without weather never triggers it, and instead carries "Weather information is not available for these dates" (Q7); a hotel or photo failure never deletes the plan and instead shows a labelled "unavailable" state.
+12. Two download buttons, **Excel** and **PDF**, producing the same plan and labels in either format; the PDF is A4 portrait with one selected-hotel photo and a labelled placeholder if that image cannot load; the Excel is text-only with the hotel details; neither contains an offer ID or a booking link (Q29–Q32).
+13. A saved copy so the plan is still there after a refresh (26 Nov amendment), including the traveller's inputs, the chosen hotel snapshot and the verified price.
+14. Works on a phone, one column, including the hotel list, the photo gallery, the popup and the occupancy summary.
 
 **Rules confirmed and now locked:**
-- A single-day range is allowed. The maximum is one calendar month from the start date. The horizon ends at the last day of the calendar year after next (A15, A17, A18).
+- A single-day range is allowed. The maximum is one calendar month from the start date. The horizon ends at the last day of the calendar year after next (A15, A17, A18). The hotel stay is the same range; checkout is the day after the end date (Q26).
 - The per-day number of suggestions is whatever the sample itinerary shows (A19). Until that sample exists, the day's length is not fixed.
-- The daily USD figure is the total for one person for that day, accommodation included, and the label says so (A21).
+- The daily figure is the estimated **non-hotel** spend for one person for that day in the plan's currency, meals and local transport only (Q25, Q36), and the label says so. The hotel is priced separately from live Nuitee data (Q21).
+- Hotel money is never estimated, rounded to a fake precision, or converted. It is shown exactly as Nuitee returned it, in the chosen currency, with the time of the search. If Nuitee returns no price, no price is shown.
+- Occupancy sent to Nuitee is exactly the summary the traveller saw: rooms, adults per room, and every child's age (Q16, Q17).
 
 Nothing here is expanded beyond what the idea and your answers state.
 
@@ -132,17 +195,23 @@ This is the list to read back to the client.
 
 | Not building | Why |
 |---|---|
-| Booking, reservations, payments | The idea generates a plan; it does not transact. |
-| Live hotel, sightseeing, price or routing lookups | **Q2: weather only.** |
-| Availability checks | Not needed (Q8); impossible without a live source (Q2). |
-| Verified prices, quotes, live rates | Costs are estimates by construction; the hotel band carries no number at all (Q15b). |
-| Numeric hotel price ranges or band thresholds | **Q15b: tiers only, no numbers.** |
+| Booking, reservations, payments, guest details | Prebook verifies price only (Q22); the app never collects names, emails, phones or documents, and never charges. |
+| Live sightseeing, flight, train or routing lookups | Only weather and hotels are live (Q2 as amended). Travel time and place detail remain estimates or suggestions. |
+| Multiple hotels per trip, split stays, room upgrades | One hotel per trip from one live search (Q20). |
+| Verified prices, quotes, live rates | Costs are estimates by construction. The hotel price is live but not a quote: only prebook is treated as the final check (Q22), and availability can change. |
+| Hotel tiers (budget / mid / premium) | Replaced by real offers with real prices (Q20). |
+| Numeric hotel price ranges or fabricated band thresholds | The price is the exact Nuitee total, never a made-up range. |
+| Downloading, rehosting or editing Nuitee photos | Photos are displayed from Nuitee's URLs only; no gallery download button, no crop or retouch, no copy stored by the app (Q27). |
+| Photos on the hotel list beyond the main image | The list loads one image per card; full galleries are on demand to keep the page light (Q27, Q33). |
+| PDF/Excel with internal offer IDs, booking links or a booking flow | Downloads carry the public facts only (Q32); booking is out (Q22). |
+| Photo galleries in the Excel file | Excel stays text-only (Q31). |
+| A PDF with every photo | The PDF embeds only the selected hotel's main photo, to keep it printable and fast (Q30). |
 | Current opening hours or "open now" | Knowledge has a cutoff (A12). |
 | Maps, routing, measured travel time | Travel time is an estimate (Q5 + Q2). |
 | Multi-destination or multi-city trips | **Q6.** |
-| Free-typed locations | **Q3b.** |
-| Specific diagnostics on failure | **Q7:** one generic message when generation fails. A weather gap is labelled instead, not treated as a failure. |
-| Long-range or historical weather | The live source forecasts a limited window. Days outside it are marked unavailable (Q7) rather than guessed or sourced separately. |
+| Free-typed locations and free-text preferences | **Q3b, Q18.** |
+| Specific diagnostics on failure | **Q7:** one generic message when generation fails. Weather and hotel failures are labelled states, not the generic message. |
+| Long-range or historical weather | The live source forecasts a limited window. Days outside it are marked unavailable (Q7). |
 | Editing the itinerary after it is generated | **Q13: regenerate only.** |
 | Keeping the previous plan when regenerating | Regenerating no longer destroys it: the previous plan stays in the saved list (26 Nov amendment). Nothing can be edited. |
 | Accounts, login | Q1. Plans are saved anonymously; there is no identity and no way to claim a plan. |
@@ -151,24 +220,31 @@ This is the list to read back to the client.
 | Real-time alerts or re-planning during the trip | A different product. |
 | Native mobile apps | One responsive screen. |
 | Email or calendar delivery | Not stated. |
-| Currency conversion | **Q15: USD only.** |
+| Currency conversion | Hotel prices are requested in the chosen currency (Q34), and daily estimates are generated in it (Q36); the app never converts and refuses a mismatched hotel currency. |
+| Showing out-of-range hotels by default | Out-of-range offers are hidden with a count; "Show all offers" is a view-only control (Q37). |
+| Auto-selecting the recommended hotel | The best-value hotel gets a badge only; the traveller still selects and verifies (Q37). |
+| Changing the saved budget range without regenerating | Showing all offers is view-only; changing the saved range means a new plan (Q37). |
 | Operator dashboard or stored records | Q1 + Q4. |
 
 ---
 
 ## 6. Phasing
 
-**Phase 0 — Setup (blocking).** The sample itinerary, which is both the acceptance test and the definition of per-day volume (A19). The place search comes from the chosen stack, so there is no list to maintain. No decisions are outstanding.
+**Phase 0 — Setup (blocking).** The sample itinerary, which is both the acceptance test and the definition of per-day volume (A19). The place search comes from the chosen stack, so there is no list to maintain. The Nuitee sandbox key is supplied and tested (Q24). No decisions are outstanding.
 
-**Phase 1 — One trip, one itinerary.** The form (type-ahead, bounded date picker, optional preference), validation, the live weather lookup, the labelled weather-gap path, and the full day-by-day itinerary with hotel tier, meals, travel time, per-person USD estimate, and sightseeing prose, labelled and shown. Submitting again regenerates and replaces. Prove it end to end on one real trip.
+**Phase 1 — One trip, one itinerary.** The form (type-ahead, bounded date picker, adults, children's ages, rooms, purpose, interest and pace checkboxes, nationality, currency, optional nightly min/max), validation, the live weather lookup, the labelled weather-gap path, and the full day-by-day itinerary with meals, travel time, per-person non-hotel estimate in the chosen currency, and sightseeing prose, labelled and shown. Submitting again regenerates and replaces. Prove it end to end on one real trip.
 
-**Phase 2 — Take it with you.** The download: one file per plan, repeating every label.
+**Phase 2 — Take it with you.** The download in the traveller's chosen format: Excel or PDF, one file per plan, repeating every label and including the hotel snapshot. The PDF carries the selected hotel's photo (or a labelled placeholder); the Excel stays text-only.
 
 **Phase 3 — Trust and polish.** The labelled weather gap and the generic failure path (Q7), label checks on every plan (Q11), the "regenerate replaces your plan" note (Q13), empty states, phone layout, final look.
 
-No Phase 4. Every requested feature is in Phases 1–3.
+**Phase 4 — Real-time hotels (added 1 Dec).** The Nuitee integration in the order the member specified: (1) destination via `/data/places` → `placeId`; (2) hotel content via `/data/hotels`; (3) live rates via `POST /hotels/rates` with rooms, adults and child ages; (4) Prebook verification for the chosen offer. The UI adds the hotel list, the occupancy summary, the selection state and the verified-price state. A hotel failure degrades to a labelled "hotels unavailable" state — it never destroys the itinerary. Booking and payment stay out (Q22).
 
-**Gate:** don't polish before Phase 1 has been run end to end and its output read.
+**Phase 5 — Photos, both downloads and currency (added 1 Dec).** The photo gallery: main photo on each card, up to 12 hotel photos and 4 mapped-room photos loaded on demand, and an accessible in-page viewer. The currency dropdown (INR/USD/CAD/AUD/EUR) is sent to Nuitee and shown on every hotel figure, including the daily estimate. The download split: two neutral buttons; the clicked one takes the brand colour; Excel and PDF carry the same plan, labels, currency and public hotel facts, with no offer IDs or booking links.
+
+**Phase 6 — Nightly budget range and recommendation (added 2 Dec).** Optional min/max nightly fields in the form, saved with the plan in the chosen currency. The hotel list is filtered to the range, out-of-range offers are hidden behind a count and a view-only "Show all offers", and the best-value in-range hotel is badged. No in-range offers means a labelled nearest-offers state, never an invented hotel.
+
+**Gate:** don't polish before Phase 1 has been run end to end and its output read. The hotel integration is proven against one real sandbox search before its UI is styled. The gallery is proven against one real hotel's photos before the popup is styled, and both files are opened and read before either download is called done.
 
 ---
 
@@ -177,16 +253,29 @@ No Phase 4. Every requested feature is in Phases 1–3.
 Numbers are **proposed targets** (A9) until confirmed.
 
 1. **Completion:** 9 of 10 first-time users go from empty form to a full itinerary in one sitting; median under 5 minutes.
-2. **Coverage:** 100% of itineraries cover every date in the range, and every day carries all five contents (hotel tier, meals, travel time, per-person USD estimate, sightseeing) — 20-trip audit.
+2. **Coverage:** 100% of itineraries cover every date in the range, and every day carries all four generated contents (meals, travel time, per-person non-hotel estimate in the plan currency, sightseeing), with the trip carrying `selected hotel` or a labelled "not selected yet" — 20-trip audit.
 3. **Weather honesty:** in a 20-trip audit, 0 itineraries claim weather for a day with no live data; every day without live data carries "Weather information is not available for these dates"; a range only partly covered states exactly where the data stops.
-4. **Input integrity:** 16 of 16 bad submissions refused (missing location, missing date, reversed range, past date, range over one month, end beyond the horizon) and 0 produce a plan; an empty preference still produces a plan.
+4. **Input integrity:** 16 of 16 bad submissions refused (missing location, missing date, reversed range, past date, range over one month, end beyond the horizon, zero adults, missing child age, 6 rooms, 10 guests, invalid nationality, missing purpose) and 0 produce a plan; no interests selected still produces a plan.
 5. **Failure containment:** a failed weather lookup still yields a complete plan with the gap labelled, 10 of 10; a failed generation shows exactly "Application is not able to cater your request" and no plan, 10 of 10; a retry works once the cause clears.
-6. **Download utility:** 4 of 5 test users download and reopen a plan unaided, and every label survived the file.
-7. **No false certainty:** 0 place items presented as verified; 0 numbers attached to a hotel; 0 costs described as a quote, rate, or booking price; 0 current opening hours or availability statements — 20-trip audit.
+6. **Download utility:** 4 of 5 test users download and reopen a plan unaided **in each format they choose**, and every label survived both the Excel and the PDF.
+7. **No false certainty:** 0 place items presented as verified; 0 invented hotel numbers (every hotel figure comes from Nuitee); 0 costs described as a quote, rate, or booking price; 0 "availability guaranteed" statements; 0 current opening hours — 20-trip audit.
 8. **Labelling:** 100% of place items and 100% of costs carry their estimate/suggestion label, on screen and in the file; checked automatically on every plan because Q11 lets the wording vary.
-9. **Money shape:** 100% of hotels show exactly one of budget / mid / premium; 100% of days show exactly one per-person USD figure; 0 numeric ranges anywhere — 20-trip audit.
+9. **Money shape:** 0 hotel tiers remain; 100% of displayed hotel prices equal the latest Nuitee `retailRate.total` for the chosen stay in the trip's currency (Q34); 100% of days show one per-person non-hotel estimate in the plan currency labelled "excluding hotel"; 0 numeric ranges anywhere — 20-trip audit.
 10. **Regeneration:** after regenerating, the previous plan is replaced, never appended, and never restorable — 10 of 10 runs.
 11. **Trust:** 4 of 5 test users say they would use the plan as a starting point. Qualitative, small sample, reported as such.
+12. **Hotel honesty:** in a 20-trip audit, 0 hotel fields (name, photo, stars, rating, address, price) are invented; every hotel shown was returned by `/data/hotels` for the selected `placeId`; 0 offers are shown after their search timestamp is stale without a "search again" action.
+13. **Occupancy fidelity:** 16/16 test parties (adults 1–9, rooms 1–5, children 0–8 with mixed ages) produce exactly the occupancy array the summary displayed; any party over the limits or missing a child age is refused with a specific reason and no API call is made.
+14. **Prebook:** 10/10 selected offers are prebooked once and return a price; when the price differs from the search, the UI shows the new price and the change, 10/10; when prebook fails, the selected hotel returns to "unverified" and nothing is presented as confirmed.
+15. **No transaction:** 0 bookings, 0 payment fields, 0 guest personal-data fields on screen or in the database, across the audit.
+16. **Form integrity:** 0 free-text preference fields exist; every submitted interest and pace value belongs to the Q18 set; purpose is exactly leisure or work; nationality is a valid ISO code and defaults to IN; 0 submissions reach Nuitee with a mismatched occupancy.
+17. **Photo fidelity:** in a 10-gallery audit, 100% of hotel photos come from Nuitee `/data/hotel` `hotelImages` and every room photo belongs to the selected offer's `mappedRoomId`; 0 invented photo URLs; 0 photos copied or rehosted by the app; every gallery shows at least one photo or a labelled unavailable state.
+18. **Photo viewer:** 10/10 photos open in the in-page dialog by click and by keyboard; close, `Esc`, previous/next and focus return work; the page behind does not scroll; every image has non-empty alt text; all controls are at least 44 px at 375 px.
+19. **Dual download:** 10/10 plans produce both a valid `.xlsx` and a valid `.pdf`; the PDF opens at A4 portrait, carries every day and the same labels as the screen, and contains the selected hotel photo or the explicit placeholder; the Excel opens with both sheets and the hotel details.
+20. **Download hygiene:** 0 Nuitee `offerId`, `prebookId`, hotel URL or booking link appears in either file; 0 guest personal data appears anywhere; no endpoint returns image bytes for saving or rehosting; the only embedded image is the single PDF hotel photo.
+21. **Currency fidelity:** 20/20 audit plans show every hotel figure in the currency chosen on the form, with the ISO code visible; 0 conversions are performed; 0 prices are rendered in a currency different from the Nuitee response; the daily estimate uses the same currency and carries its ISO code.
+22. **Download buttons:** on load, both buttons have identical secondary styling; after clicking one, only that button takes the brand colour, 10/10; no button is pre-highlighted.
+23. **Daily currency:** 20/20 plans show every daily figure in the plan's currency with its ISO code; 0 daily figures labelled USD on a non-USD plan; 0 conversions in the database or the rendered output.
+24. **Budget range:** 16/16 test cases (blank, min only, max only, both, min > max, no match) filter exactly; out-of-range offers are hidden with a count; "Show all offers" reveals them without changing the saved range or badge; the best-value badge is the highest rating ÷ per-night inside the range; no match shows nearest offers and no badge.
 
 ---
 
@@ -196,8 +285,11 @@ Nothing is waiting on a decision any more. These are supplies. (The selectable-l
 
 | Waiting on | What | Who |
 |---|---|---|
+| Nuitee production key | The supplied key is a sandbox key (Q24). Sandbox prices and inventory are test data and cannot be booked. A live key is needed before any real traveller uses the hotel prices. | member |
+| Nuitee image rights | Confirm that displaying supplier photos in the app and embedding **one** hotel photo in a generated PDF is permitted under the Nuitee agreement. Not read on 1 Dec; images are publicly served by supplier CDNs such as `static.cupid.travel` and hotel-brand hosts. | member |
+| Nuitee commercial terms | Confirm sandbox and live call pricing/limits and whether displaying Nuitee prices on a public demo is permitted. Sandbox was tested; the contract was not read. | member |
 | Weather data terms | Confirm the chosen free weather source's non-commercial term is acceptable for the intended use. Evaluation needs no account; monetising needs a paid licence. | member |
-| A filled-in sample itinerary | One example you would accept, in your words, with a per-person USD figure and a tier band. Acceptance test for Phase 1, and it fixes A19. | member |
+| A filled-in sample itinerary | One example you would accept, in your words, with a per-person daily figure and a preference set. Acceptance test for Phase 1, and it fixes A19. | member |
 | Brand assets | Palette and logo, only if this is shown to anyone outside. | member |
 | Five test users | A 30-minute slot for the completion and download checks. | member |
 
@@ -210,18 +302,18 @@ Answered items are recorded as decisions and stay in the list so nothing silentl
 ### Resolved decisions
 
 - **D1 (was A1) — Audience: the traveler.** Q1.
-- **D2 (was A10) — Live data: weather only.** Q2.
+- **D2 (was A10) — Live data: weather only.** Q2. *(Superseded 1 Dec: weather and hotel rates are live — Q2 as amended.)*
 - **D3 (was A6) — Day-level itinerary, four contents.** Q5.
 - **D4 (was A7) — "Save" is a download the traveler keeps.** Q4; closed Q10 and Q14.
 - **D5 (was A4) — "Very basic": no accounts, one screen.** Q1 + Q4.
 - **D6 (was A3) — One destination.** Q6.
-- **D7 (was A5) — Preference optional; location and dates mandatory; location from a type-ahead list.** Q3b, which reversed the earlier free-text answer.
+- **D7 (was A5) — Preference optional; location and dates mandatory; location from a type-ahead list.** Q3b, which reversed the earlier free-text answer. *(Amended 1 Dec: the preference is now a fixed checkbox set — Q18.)*
 - **D8 — Date bounds.** Q9.
 - **D9 — Weather gap → labelled plan; total failure → generic message, no plan.** Q7, revised.
 - **D10 — Trust wording generated by the assistant.** Q11, with the checking consequence.
-- **D11 — Currency is USD.** Q15.
+- **D11 — Currency was USD only.** Q15. *(Superseded 1 Dec by Q34: five-currency choice, no conversion.)*
 - **D12 — Sightseeing is generated prose.** Q8b.
-- **D13 — Cost is per person per day; hotel band is budget / mid / premium with no numbers.** Q15b.
+- **D13 — Cost is per person per day; hotel band is budget / mid / premium with no numbers.** Q15b. *(Superseded 1 Dec: daily cost excludes the hotel and the hotel has a real price — Q21, Q25.)*
 - **D14 — Product name: Easy Travel AI Agent App.** Q12.
 - **D15 — Regenerate only; no editing.** Q13.
 - **D16 (was A15) — Same-day trips allowed.** Confirmed 26 Nov.
@@ -230,13 +322,49 @@ Answered items are recorded as decisions and stay in the list so nothing silentl
 - **D19 (was A19) — Per-day volume is fixed by the sample itinerary.** Confirmed 26 Nov.
 - **D20 (was A21) — The daily cost is the total for one person for that day, accommodation included.** Confirmed 26 Nov.
 - **D21 — Plans are stored in Supabase and read with the publishable browser key.** Member instruction, 26 Nov, after Rev 7. Reverses Q4's "nothing stored" and the stateless choice. One `plans` table, RLS on, anon select/insert/update/delete, grants in the same migration. Consequence: anyone with the project URL and the publishable key can read, insert, update and delete every saved plan.
+- **D22 (was Q16) — One age picker per child, ages 0–17.** Nuitee requires the age of each child; a count cannot be priced. Confirmed 1 Dec.
+- **D23 (was Q17) — Auto-split guests across rooms, with the summary shown; 1–5 rooms, 1–9 guests.** Confirmed 1 Dec.
+- **D24 (was Q18) — Preference is a fixed checkbox set: eight interests and one pace; no free text.** Confirmed 1 Dec.
+- **D25 (was Q19) — Purpose (leisure/work) affects both the itinerary and hotel ranking.** Confirmed 1 Dec.
+- **D26 (was Q20) — One hotel per trip, selected by the traveller from up to 10 live Nuitee offers.** No model-invented hotels and no tiers. Confirmed 1 Dec.
+- **D27 (was Q21) — Hotel price shows the stay total in the chosen currency, a per-night average and the taxes/fees Nuitee returns.** No conversion, no rounding to invented precision. Confirmed 1 Dec; currency added by D40.
+- **D28 (was Q22) — Prebook verifies the selected offer only; no booking, payment or guest personal data.** Confirmed 1 Dec.
+- **D29 (was Q23) — Nationality is a country selector defaulting to India (IN).** Confirmed 1 Dec.
+- **D30 (was Q24) — The supplied Nuitee sandbox key is used locally and deployed; a live key replaces it later by configuration.** Confirmed 1 Dec.
+- **D31 (was Q25) — The daily estimate covers meals and local transport only, excluding the hotel.** Confirmed 1 Dec; currency changed by D42.
+- **D32 (was Q26) — Hotel checkout is the day after the end date; a single-day trip is one night.** Confirmed 1 Dec.
+- **D33 (was Q27, Q33) — Real Nuitee hotel photos load on demand: up to 12 hotel photos, plus up to 4 photos of the selected offer's mapped room; list cards use the main photo; nothing is rehosted.** Confirmed 1 Dec.
+- **D34 (was Q28) — Photos open in an in-page modal with caption, counter, previous/next, keyboard support and focus return; no new tab.** Confirmed 1 Dec.
+- **D35 (was Q29) — Downloads are two buttons, Excel or PDF; both carry the same plan and labels.** Confirmed 1 Dec.
+- **D36 (was Q30) — The PDF is A4 portrait, full plan, product colours, and embeds exactly one photo: the selected hotel's main photo, with a labelled placeholder if it cannot load.** Confirmed 1 Dec.
+- **D37 (was Q31) — The Excel file stays text-only but includes the selected hotel's public details.** Confirmed 1 Dec.
+- **D38 (was Q32) — Neither download contains a Nuitee offer ID, prebook ID, hotel URL or booking link.** Confirmed 1 Dec.
+- **D39 (was Q33) — Photo limits and failure states: 12 hotel + 4 room, lazy loading, labelled "unavailable" states that never block the plan.** Confirmed 1 Dec.
+- **D40 (was Q34) — Five hotel-price currencies: INR, USD, CAD, AUD, EUR; chosen at plan time; Nuitee asked in that currency; no conversion.** Verified against the sandbox on 1 Dec. Confirmed 1 Dec.
+- **D41 (was Q35) — Both download buttons start unselected; only the clicked button takes the brand colour.** Confirmed 1 Dec.
+- **D42 (was Q36) — Daily estimate is generated in the plan's chosen currency, with no conversion.** Confirmed 2 Dec.
+- **D43 (was Q37) — Optional min/max nightly budget per all rooms, saved with the plan.** Confirmed 2 Dec.
+- **D44 (was Q37) — In-range hotels only, hidden count + view-only "Show all offers", one best-value badge (rating ÷ price), nearest offers when none match, no auto-selection.** Confirmed 2 Dec.
 
 ### Assumptions still in force (recorded so they stay visible)
 
 - **A9 — Metrics.** §7's numbers are proposed, not yours.
 - **A12 — Knowledge freshness.** Hotel and sightseeing detail may be outdated even when stated confidently; the design must not claim otherwise.
-- **A13 — Every cost is an estimate, never a quote.** D13 fixed the unit and the band; this assumption is the promise attached to them.
+- **A13 — Every estimated cost is an estimate, never a quote.** D13 fixed the unit and the band; this assumption is the promise attached to them. *(1 Dec: the hotel price is live and not an estimate; the daily non-hotel figure is still an estimate — Q25.)*
 - **A14 — Travel time is an estimate between consecutive stops within a day.** No routing exists, so it can be optimistic.
 - **A16 — The generic message covers generation failures, not weather gaps and not field validation.** A missing location or date gets a specific field message; a day without weather gets the weather note. If you meant the generic message for those too, the copy changes.
 - **A20 — "Today"** = the traveler's local date, not the destination's, decides the earliest start.
-- **A22 — Tier thresholds.** "Budget / mid / premium" has no stated definition and, per Q15b, no numbers, so the words are relative and cannot be verified. I assumed we do not define them and the assistant chooses; if you want them defined in words, that is a small addition.
+- **A22 — Tier thresholds.** *(Withdrawn 1 Dec: hotel tiers are removed — Q20 replaced them with real offers.)*
+- **A23 — Sandbox data is not bookable.** The `sand_` key returns test inventory and prices. They can be displayed with the "sandbox" label but must never be treated as a real booking price until a live key is configured. Tested 1 Dec: rates and prebook both returned 200.
+- **A24 — Hotel price basis.** The displayed figure is Nuitee's `retailRate.total` for the exact occupancies and dates requested. Taxes/fees are shown as Nuitee returns them; their completeness is not independently verified.
+- **A25 — Party limits are ours, not Nuitee's.** Ages 0–17, 1–5 rooms, 1–9 guests, and rooms ≤ adults are form limits chosen for this product; the API states no such cap, so the limits are enforced before any request.
+- **A26 — Weather coordinates are separate from the Nuitee place.** `/data/places` returns a `placeId` but no coordinates, so the server geocodes the selected place (name + formatted address) with Open-Meteo for weather. A rare name mismatch is possible; the chosen place name and address are shown on screen.
+- **A27 — Prices can move.** Availability and price can change between `/hotels/rates` and `/rates/prebook`. Only the prebook price is treated as final, and a difference is shown, never silently overwritten.
+- **A28 — Some searches return no hotels.** Nuitee may have no offers for a destination, date or party size. That is a labelled "no hotels available for these dates" state, not a generation failure.
+- **A29 — Photo coverage and quality are the supplier's.** Nuitee may return no photos for a hotel or a mapped room, captions may be missing, and image URLs may change or expire. The app shows a labelled fallback, never a broken image or a stock substitute (Q27, Q33).
+- **A30 — The PDF is a snapshot, not a quote.** It embeds the plan and the hotel facts as they were at download time, including the price search/verified time. Re-downloading after a new search may produce a different price; the file never updates itself (Q30).
+- **A31 — Nuitee image terms are unconfirmed.** The sandbox serves photos publicly, but the agreement's rules on displaying them and embedding one in a PDF were not read. If embedding is disallowed, D36 falls back to a text-only PDF (PRD §8).
+- **A32 — PDF typography.** The PDF uses a PDF-standard sans-serif font unless a brand font file is supplied. The screen's two-font brand pairing is not assumed to survive into the file without a licensed font file.
+- **A33 — Currency support is Nuitee's.** Sandbox rates and one prebook were verified for INR, CAD, AUD and EUR alongside USD on 1 Dec. Live-key coverage for every currency was not tested. If Nuitee cannot return the chosen currency, the app shows no hotel price rather than converting one. The daily non-hotel estimate is generated in the same currency (Q36) and is labelled as an estimate.
+- **A34 — Daily estimates in other currencies are model judgement, not FX.** Asking the model for INR, CAD, AUD or EUR removes the currency mismatch but does not make the number a converted or verified figure. It remains an estimate (Q25, Q36), and the app does not apply an exchange rate or clamp the model's amount.
+- **A35 — "Best value" is a deterministic rule, not a quality claim.** It uses only the live rating and per-night price returned for the offers; hotels without a rating fall back to cheapest. The badge says "Best value in your range", never "best hotel" or "recommended by experts".

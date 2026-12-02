@@ -1,6 +1,10 @@
 import ExcelJS from "exceljs";
+import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 import { WEATHER_MISSING } from "./plan.ts";
 import type { PlanRow } from "./screen.ts";
+import { countryName, interestLabel } from "./options.ts";
+import { isAllowedPhotoUrl } from "./hotel.ts";
+import { amountLabel, isCurrency } from "./money.ts";
 
 const WMO: Record<number, string> = {
   0: "Clear",
@@ -44,8 +48,82 @@ function slug(text: string): string {
     .slice(0, 40);
 }
 
-export function exportFilename(row: PlanRow): string {
-  return `easy-travel-${slug(row.place)}-${row.start_date}.xlsx`;
+export function exportFilename(row: PlanRow, ext: "xlsx" | "pdf"): string {
+  return `easy-travel-${slug(row.place)}-${row.start_date}.${ext}`;
+}
+
+function travellers(row: PlanRow): string {
+  const adults = `${row.adults} ${row.adults === 1 ? "adult" : "adults"}`;
+  const children = row.children_ages.length
+    ? `, ${row.children_ages.length} ${
+        row.children_ages.length === 1 ? "child" : "children"
+      } (ages ${row.children_ages.join(", ")})`
+    : "";
+  return `${adults}${children}, ${row.rooms} ${
+    row.rooms === 1 ? "room" : "rooms"
+  }`;
+}
+
+function hotelLines(row: PlanRow): string[] {
+  const hotel = row.hotel;
+  if (!hotel) return ["No hotel selected yet. Search live hotels in the app."];
+  const verified = hotel.verifiedAt
+    ? `Price verified with the hotel at ${new Date(hotel.verifiedAt)
+        .toISOString()
+        .slice(0, 16)
+        .replace("T", " ")} UTC.`
+    : `Live price searched at ${new Date(hotel.searchedAt)
+        .toISOString()
+        .slice(0, 16)
+        .replace("T", " ")} UTC. Not yet verified.`;
+  const taxes = hotel.taxes
+    .filter((tax) => tax.amount !== null)
+    .slice(0, 3)
+    .map((tax) => {
+      const currency = isCurrency(tax.currency)
+        ? tax.currency
+        : hotel.currency;
+      return `${tax.description}${tax.included ? " (included)" : ""}: ${
+        amountLabel(tax.amount ?? 0, currency, 2)
+      }`;
+    })
+    .join("; ");
+  return [
+    `Hotel: ${hotel.name}${hotel.stars ? ` · ${hotel.stars} stars` : ""}${
+      hotel.rating ? ` · ${hotel.rating}/10` : ""
+    }`,
+    hotel.address || "Address not supplied",
+    `Room: ${hotel.roomName} · ${travellers(row)}`,
+    `Price: ${amountLabel(hotel.total, hotel.currency, 2)} total for ${
+      hotel.nights
+    } ${hotel.nights === 1 ? "night" : "nights"} · about ${amountLabel(
+      hotel.perNight,
+      hotel.currency,
+      2,
+    )} per night`,
+    taxes || "Taxes and fees as returned by the hotel supplier.",
+    verified,
+  ];
+}
+
+const SANDBOX =
+  (process.env.HOTEL_API_KEY ?? "").trim().startsWith("sand_");
+
+function sandboxLine(): string {
+  return SANDBOX ? "Sandbox rates — not bookable." : "";
+}
+
+function preferenceText(row: PlanRow): string {
+  const interests = (row.preferences?.interests ?? []).map(interestLabel);
+  const pace = row.preferences?.pace;
+  return [
+    row.purpose === "work" ? "Work trip" : "Leisure trip",
+    interests.length ? interests.join(", ") : "no specific interests",
+    pace ? `${pace} pace` : "",
+    row.nationality ? `nationality ${countryName(row.nationality)}` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 export async function buildWorkbook(row: PlanRow): Promise<Uint8Array> {
@@ -54,49 +132,62 @@ export async function buildWorkbook(row: PlanRow): Promise<Uint8Array> {
   wb.created = new Date();
 
   const sheet = wb.addWorksheet("Itinerary", {
-    views: [{ state: "frozen", ySplit: 6 }],
+    views: [{ state: "frozen", ySplit: 12 }],
   });
   sheet.columns = [
     { width: 6 },
     { width: 12 },
-    { width: 26 },
-    { width: 24 },
-    { width: 18 },
-    { width: 10 },
     { width: 34 },
-    { width: 30 },
-    { width: 14 },
-    { width: 52 },
+    { width: 24 },
+    { width: 20 },
+    { width: 24 },
+    { width: 56 },
   ];
 
-  sheet.mergeCells("A1:J1");
+  sheet.mergeCells("A1:G1");
   const title = sheet.getCell("A1");
   title.value = `Easy Travel — ${row.place}${
     row.country ? `, ${row.country}` : ""
   }`;
   title.font = { size: 18, bold: true, color: { argb: "FF0B1220" } };
 
-  sheet.mergeCells("A2:J2");
-  sheet.getCell("A2").value = `${row.start_date} to ${row.end_date}${
-    row.preference ? ` · preference: ${row.preference}` : ""
-  }`;
+  sheet.mergeCells("A2:G2");
+  sheet.getCell("A2").value = `${row.start_date} to ${row.end_date} · ${travellers(
+    row,
+  )}`;
   sheet.getCell("A2").font = { size: 11, color: { argb: "FF5A6371" } };
 
-  sheet.mergeCells("A3:J3");
-  sheet.getCell("A3").value =
-    "Costs are estimates per person per day, accommodation included — not quotes. Hotels are suggestions. Nothing is booked.";
-  sheet.getCell("A3").font = { size: 10, italic: true, color: { argb: "FF5A6371" } };
+  sheet.mergeCells("A3:G3");
+  sheet.getCell("A3").value = preferenceText(row);
+  sheet.getCell("A3").font = { size: 11, color: { argb: "FF5A6371" } };
 
-  const headRow = sheet.getRow(6);
+  hotelLines(row).forEach((line, i) => {
+    const r = 5 + i;
+    sheet.mergeCells(`A${r}:G${r}`);
+    const cell = sheet.getCell(`A${r}`);
+    cell.value = line;
+    cell.font = { size: 10, color: { argb: i < 2 ? "FF0B1220" : "FF5A6371" } };
+    cell.alignment = { wrapText: true };
+  });
+
+  sheet.mergeCells("A11:G11");
+  sheet.getCell("A11").value =
+    `Daily figures are estimates per person per day in ${row.currency}, meals and local transport only, excluding the hotel. Hotel prices are live supplier prices in ${
+      row.hotel?.currency ?? row.currency
+    }, not bookings. Nothing is booked.`;
+  sheet.getCell("A11").font = {
+    size: 10,
+    italic: true,
+    color: { argb: "FF5A6371" },
+  };
+
+  const headRow = sheet.getRow(12);
   const heads = [
     "Day",
     "Date",
-    "Hotel",
-    "Area",
-    "Band",
     "Meals",
     "Travel time",
-    "Est. cost, USD per person",
+    `Est. daily spend, ${row.currency} per person (excl. hotel)`,
     "Weather",
     "Sightseeing",
   ];
@@ -111,23 +202,20 @@ export async function buildWorkbook(row: PlanRow): Promise<Uint8Array> {
     };
     cell.alignment = { vertical: "middle", wrapText: true };
   });
-  headRow.height = 30;
+  headRow.height = 34;
 
   row.plan.days.forEach((day, i) => {
     const r = sheet.addRow([
       i + 1,
       day.date,
-      day.hotel.name,
-      day.hotel.area,
-      day.hotel.band,
       day.meals.join("; "),
       day.travelTime,
-      day.costUSD,
+      day.cost,
       weatherText(day),
       day.sightseeing,
     ]);
     r.alignment = { vertical: "top", wrapText: true };
-    r.getCell(8).numFmt = '"$"#,##0';
+    r.getCell(5).numFmt = '"$"#,##0';
     if (i % 2 === 1) {
       r.eachCell((cell) => {
         cell.fill = {
@@ -140,21 +228,35 @@ export async function buildWorkbook(row: PlanRow): Promise<Uint8Array> {
   });
 
   const notes = wb.addWorksheet("Notes");
-  notes.columns = [{ width: 110 }];
+  notes.columns = [{ width: 120 }];
+  const hotel = row.hotel;
   const lines = [
     "Notes",
     "",
     `Summary: ${row.plan.summary}`,
     "",
-    "Every cost is an estimate for one person for that day, accommodation included. It is not a quote, a rate, or a booking price.",
-    "Hotel names and areas are suggestions. There is no availability check and no numeric hotel price.",
-    "Sightseeing is generated suggestion, not verified information. Opening hours may be wrong or out of date.",
-    "Weather is live only for the forecast window. Days outside it say: " + WEATHER_MISSING + ".",
-    "Nothing is booked, reserved, or paid for.",
-    "",
-    "Weather data by Open-Meteo (CC BY 4.0).",
-    `Generated ${new Date(row.created_at).toISOString().slice(0, 10)}. Source: ${row.source === "model" ? "AI generation" : "built-in sample"}.`,
-  ];
+    `Daily costs are estimates for one person for that day in ${row.currency}, meals and local transport only. They exclude the hotel and are not a quote or a booking price.`,
+    hotel
+      ? `Hotel: ${hotel.name} · ${amountLabel(
+          hotel.total,
+          hotel.currency,
+          2,
+        )} total for ${hotel.nights} ${
+          hotel.nights === 1 ? "night" : "nights"
+        } · about ${amountLabel(hotel.perNight, hotel.currency, 2)} per night. ${
+          hotel.verifiedAt ? "Price verified with the supplier." : "Not yet verified."
+        }`
+      : "No hotel selected. Search live hotels in the app.",
+    "Hotel photos are supplier photos and are not included in this file.",
+    "Sightseeing and meals are generated suggestions, not verified information. Opening hours may be wrong or out of date.",
+    "Weather is live only for the forecast window. Days outside it say: " +
+      WEATHER_MISSING +
+      ".",
+    "Nothing is booked, reserved, or paid for. No offer IDs or booking links are included.",
+    sandboxLine(),
+    "Weather data by Open-Meteo (CC BY 4.0). Hotel data and photos by Nuitee.",
+    `Generated ${new Date(row.created_at).toISOString().slice(0, 10)}. Source: AI generation.`,
+  ].filter((line) => line !== "");
   lines.forEach((line, i) => {
     const cell = notes.getCell(`A${i + 1}`);
     cell.value = line;
@@ -164,4 +266,318 @@ export async function buildWorkbook(row: PlanRow): Promise<Uint8Array> {
 
   const buffer = await wb.xlsx.writeBuffer();
   return new Uint8Array(buffer as ArrayBuffer);
+}
+
+function clean(text: string): string {
+  return text
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201c\u201d]/g, '"')
+    .replace(/[\u2013\u2014]/g, "-")
+    .replace(/\u2026/g, "...")
+    .replace(/\u00a0/g, " ")
+    .replace(/[^\x09\x0A\x20-\x7E\u00A0-\u00FF]/g, "");
+}
+
+function wrap(
+  text: string,
+  font: PDFFont,
+  size: number,
+  maxWidth: number,
+): string[] {
+  const words = clean(text).split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  let line = "";
+  for (const word of words) {
+    const next = line ? `${line} ${word}` : word;
+    if (font.widthOfTextAtSize(next, size) <= maxWidth) {
+      line = next;
+    } else {
+      if (line) lines.push(line);
+      line = word;
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+const PAGE = { width: 595.28, height: 841.89, margin: 48 };
+const BRAND = rgb(0.113, 0.247, 0.722);
+const DEEP = rgb(0.071, 0.161, 0.498);
+const INK = rgb(0.043, 0.071, 0.125);
+const MUTED = rgb(0.353, 0.388, 0.443);
+const PAPER = rgb(0.965, 0.961, 0.945);
+
+export async function buildPdf(row: PlanRow): Promise<Uint8Array> {
+  const pdf = await PDFDocument.create();
+  const regular = await pdf.embedFont(StandardFonts.Helvetica);
+  const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
+  const pages: PDFPage[] = [];
+
+  let page = pdf.addPage([PAGE.width, PAGE.height]);
+  pages.push(page);
+  let y = PAGE.height - PAGE.margin;
+
+  const newPage = () => {
+    page = pdf.addPage([PAGE.width, PAGE.height]);
+    pages.push(page);
+    y = PAGE.height - PAGE.margin;
+  };
+
+  const ensure = (needed: number) => {
+    if (y - needed < PAGE.margin + 64) newPage();
+  };
+
+  const text = (
+    value: string,
+    size: number,
+    options: { bold?: boolean; color?: ReturnType<typeof rgb>; x?: number; width?: number } = {},
+  ) => {
+    const font = options.bold ? bold : regular;
+    const width = options.width ?? PAGE.width - PAGE.margin * 2;
+    for (const line of wrap(value, font, size, width)) {
+      ensure(size * 1.45);
+      page.drawText(line, {
+        x: options.x ?? PAGE.margin,
+        y,
+        size,
+        font,
+        color: options.color ?? INK,
+      });
+      y -= size * 1.45;
+    }
+  };
+
+  // Cover band
+  page.drawRectangle({
+    x: 0,
+    y: PAGE.height - 132,
+    width: PAGE.width,
+    height: 132,
+    color: DEEP,
+  });
+  page.drawText("Easy Travel", {
+    x: PAGE.margin,
+    y: PAGE.height - 62,
+    size: 11,
+    font: bold,
+    color: rgb(0.72, 0.78, 0.95),
+  });
+  const title = clean(`${row.place}${row.country ? `, ${row.country}` : ""}`);
+  page.drawText(title, {
+    x: PAGE.margin,
+    y: PAGE.height - 96,
+    size: 26,
+    font: bold,
+    color: rgb(1, 1, 1),
+  });
+  y = PAGE.height - 158;
+
+  text(`${row.start_date} to ${row.end_date}`, 11, { color: MUTED });
+  text(travellers(row), 11, { color: MUTED });
+  text(preferenceText(row), 10, { color: MUTED });
+  y -= 6;
+
+  text(row.plan.summary, 11);
+  y -= 10;
+
+  // Hotel block
+  text("Your hotel", 13, { bold: true, color: DEEP });
+  if (row.hotel) {
+    const hotel = row.hotel;
+    let photoDrawn = false;
+    if (hotel.photoUrl && isAllowedPhotoUrl(hotel.photoUrl)) {
+      try {
+        const res = await fetch(hotel.photoUrl, {
+          signal: AbortSignal.timeout(5000),
+          cache: "no-store",
+        });
+        if (res.ok) {
+          const bytes = new Uint8Array(await res.arrayBuffer());
+          const type = res.headers.get("content-type") ?? "";
+          const image = type.includes("png")
+            ? await pdf.embedPng(bytes)
+            : await pdf.embedJpg(bytes);
+          const boxW = 150;
+          const boxH = 100;
+          ensure(boxH + 12);
+          const scaled = image.scaleToFit(boxW, boxH);
+          page.drawImage(image, {
+            x: PAGE.margin,
+            y: y - boxH,
+            width: scaled.width,
+            height: scaled.height,
+          });
+          photoDrawn = true;
+        }
+      } catch {
+        photoDrawn = false;
+      }
+    }
+    const startY = y;
+    const textX = photoDrawn ? PAGE.margin + 162 : PAGE.margin;
+    const textW = PAGE.width - textX - PAGE.margin;
+    y = startY;
+    const hotelName = clean(
+      `${hotel.name}${hotel.stars ? ` · ${hotel.stars} stars` : ""}${
+        hotel.rating ? ` · ${hotel.rating}/10` : ""
+      }`,
+    );
+    page.drawText(hotelName, {
+      x: textX,
+      y,
+      size: 12,
+      font: bold,
+      color: INK,
+    });
+    y -= 16;
+    if (hotel.address) {
+      for (const line of wrap(hotel.address, regular, 9, textW).slice(0, 2)) {
+        page.drawText(line, { x: textX, y, size: 9, font: regular, color: MUTED });
+        y -= 12;
+      }
+    }
+    page.drawText(
+      clean(
+        `${amountLabel(hotel.total, hotel.currency, 2)} total · about ${amountLabel(
+          hotel.perNight,
+          hotel.currency,
+          2,
+        )} per night · ${hotel.nights} ${
+          hotel.nights === 1 ? "night" : "nights"
+        }`,
+      ),
+      { x: textX, y, size: 10, font: bold, color: INK },
+    );
+    y -= 14;
+    const verified = hotel.verifiedAt
+      ? `Price verified with the supplier at ${new Date(hotel.verifiedAt)
+          .toISOString()
+          .slice(0, 16)
+          .replace("T", " ")} UTC.`
+      : "Live price, not yet verified. Verify it in the app before relying on it.";
+    for (const line of wrap(verified, regular, 8, textW).slice(0, 2)) {
+      page.drawText(line, { x: textX, y, size: 8, font: regular, color: MUTED });
+      y -= 10;
+    }
+    if (photoDrawn) {
+      y = Math.min(y, startY - 100) - 8;
+    } else {
+      ensure(26);
+      page.drawRectangle({
+        x: PAGE.margin,
+        y: y - 22,
+        width: PAGE.width - PAGE.margin * 2,
+        height: 22,
+        color: PAPER,
+      });
+      page.drawText("Hotel photo unavailable", {
+        x: PAGE.margin + 8,
+        y: y - 15,
+        size: 8,
+        font: regular,
+        color: MUTED,
+      });
+      y -= 32;
+    }
+    text(`Room: ${hotel.roomName}`, 9, { color: MUTED });
+    const taxes = hotel.taxes
+      .filter((tax) => tax.amount !== null)
+      .slice(0, 3)
+      .map((tax) => {
+        const currency = isCurrency(tax.currency)
+          ? tax.currency
+          : hotel.currency;
+        return `${tax.description}${tax.included ? " (included)" : ""}: ${
+          amountLabel(tax.amount ?? 0, currency, 2)
+        }`;
+      })
+      .join(" · ");
+    if (taxes) text(taxes, 8, { color: MUTED });
+    if (sandboxLine()) text(sandboxLine(), 9, { bold: true, color: rgb(0.55, 0.2, 0) });
+  } else {
+    text("No hotel selected yet. Search live hotels in the app.", 10, {
+      color: MUTED,
+    });
+  }
+  y -= 12;
+
+  // Days
+  for (const [index, day] of row.plan.days.entries()) {
+    ensure(150);
+    page.drawRectangle({
+      x: PAGE.margin,
+      y: y - 20,
+      width: PAGE.width - PAGE.margin * 2,
+      height: 20,
+      color: BRAND,
+    });
+    page.drawText(
+      clean(
+        `${String(index + 1).padStart(2, "0")}  ·  ${new Date(
+          `${day.date}T00:00:00Z`,
+        ).toLocaleDateString("en-GB", {
+          weekday: "short",
+          day: "numeric",
+          month: "short",
+          timeZone: "UTC",
+        })}`,
+      ),
+      {
+        x: PAGE.margin + 8,
+        y: y - 14,
+        size: 10,
+        font: bold,
+        color: rgb(1, 1, 1),
+      },
+    );
+    y -= 32;
+
+    text(weatherText(day), 9, {
+      bold: true,
+      color: day.weather ? DEEP : rgb(0.55, 0.2, 0),
+    });
+    text(`Meals: ${day.meals.join("; ")}`, 9);
+    text(`Moving around: ${day.travelTime}`, 9);
+    text(
+      `Estimated daily spend: ${amountLabel(
+        day.cost,
+        row.currency,
+      )} per person, excluding hotel`,
+      9,
+    );
+    text(`The day: ${day.sightseeing}`, 9);
+    y -= 10;
+  }
+
+  // Footer on every page
+  pages.forEach((p, i) => {
+    p.drawLine({
+      start: { x: PAGE.margin, y: PAGE.margin + 34 },
+      end: { x: PAGE.width - PAGE.margin, y: PAGE.margin + 34 },
+      thickness: 0.6,
+      color: rgb(0.85, 0.84, 0.8),
+    });
+    p.drawText(
+      "Daily costs are estimates, excluding the hotel. Hotel prices are live supplier prices, not bookings.",
+      { x: PAGE.margin, y: PAGE.margin + 22, size: 7, font: regular, color: MUTED },
+    );
+    p.drawText(
+      clean(
+        `Nothing is booked. Weather by Open-Meteo (CC BY 4.0). Hotel photos: Nuitee.${
+          sandboxLine() ? ` ${sandboxLine()}` : ""
+        }`,
+      ),
+      { x: PAGE.margin, y: PAGE.margin + 13, size: 7, font: regular, color: MUTED },
+    );
+    const label = `Page ${i + 1} of ${pages.length}`;
+    p.drawText(label, {
+      x: PAGE.width - PAGE.margin - regular.widthOfTextAtSize(label, 7),
+      y: PAGE.margin + 13,
+      size: 7,
+      font: regular,
+      color: MUTED,
+    });
+  });
+
+  return pdf.save();
 }

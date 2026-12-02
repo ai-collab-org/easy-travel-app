@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { readSupabaseConfig } from "@/lib/config";
-import { buildWorkbook, exportFilename } from "@/lib/export";
+import { buildPdf, buildWorkbook, exportFilename } from "@/lib/export";
 import type { PlanRow } from "@/lib/screen";
 import { createServerClient } from "@/lib/supabase";
 
@@ -8,10 +8,15 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params;
+  const format = new URL(request.url).searchParams.get("format") ?? "xlsx";
+  if (format !== "xlsx" && format !== "pdf") {
+    return NextResponse.json({ error: "Unknown download format." }, { status: 400 });
+  }
+
   const config = readSupabaseConfig();
   if (!config.ok) {
     return NextResponse.json(
@@ -31,15 +36,20 @@ export async function GET(
     return NextResponse.json({ error: "Plan not found." }, { status: 404 });
   }
 
-  const bytes = await buildWorkbook(data as PlanRow);
+  const row = data as PlanRow;
+  const bytes =
+    format === "pdf" ? await buildPdf(row) : await buildWorkbook(row);
   const body = new ArrayBuffer(bytes.byteLength);
   new Uint8Array(body).set(bytes);
   return new Response(body, {
     headers: {
       "content-type":
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        format === "pdf"
+          ? "application/pdf"
+          : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
       "content-disposition": `attachment; filename="${exportFilename(
-        data as PlanRow,
+        row,
+        format,
       )}"`,
       "cache-control": "no-store",
     },

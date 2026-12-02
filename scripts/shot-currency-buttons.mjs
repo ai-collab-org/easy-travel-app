@@ -1,0 +1,10 @@
+import { chromium } from "playwright-core";
+const b = await chromium.launch({ channel: "chrome" });
+const p = await b.newPage({ viewport: { width: 1280, height: 900 } });
+await p.goto("http://localhost:3001/?plan=" + process.argv[2], { waitUntil: "networkidle" });
+await p.locator(".plan-downloads").scrollIntoViewIfNeeded();
+await p.screenshot({ path: "shots/buttons-neutral-1280.png", fullPage: false });
+const formCurrency = await p.locator("#currency option").allTextContents();
+const downloadClasses = await p.locator(".plan-downloads a").evaluateAll((els) => els.map((e) => e.className));
+console.log(JSON.stringify({ formCurrency, downloadClasses }));
+await b.close();

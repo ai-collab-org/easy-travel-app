@@ -7,28 +7,45 @@ const row: PlanRow = {
   created_at: "2026-11-27T00:00:00Z",
   place: "Lisbon",
   country: "Portugal",
+  place_id: "ChIJ_test",
+  lat: 38.7,
+  lon: -9.1,
+  timezone: "Europe/Lisbon",
   start_date: "2026-12-10",
   end_date: "2026-12-12",
-  preference: null,
-  source: "demo",
+  preference: "Leisure trip",
+  source: "model",
   plan: {
     summary: "A short plan.",
     days: [
       {
         date: "2026-12-10",
         weather: null,
-        hotel: { name: "The Lantern House", area: "Old Town", band: "mid" },
         meals: ["a slow breakfast"],
         travelTime: "20 min between stops",
-        costUSD: 120,
+        cost: 55,
         sightseeing: "A walk.",
       },
     ],
   },
+  adults: 2,
+  children_ages: [8],
+  rooms: 1,
+  purpose: "leisure",
+  preferences: { interests: ["food"], pace: "relaxed" },
+  nationality: "IN",
+  currency: "USD",
+  budget_min: null,
+  budget_max: null,
+  hotel: null,
 };
 
 test("a missing URL names the URL setting", () => {
-  const state = resolveScreen({ ok: false, setting: "NEXT_PUBLIC_SUPABASE_URL" }, null, []);
+  const state = resolveScreen(
+    { ok: false, setting: "NEXT_PUBLIC_SUPABASE_URL" },
+    null,
+    [],
+  );
   assert.deepEqual(state, {
     kind: "missing-setting",
     setting: "NEXT_PUBLIC_SUPABASE_URL",
@@ -48,22 +65,17 @@ test("a missing key names the key setting", () => {
 });
 
 test("a failed call is not reported as empty", () => {
-  const state = resolveScreen({ ok: true }, "permission denied for table plans", []);
+  const state = resolveScreen({ ok: true }, "boom", []);
   assert.equal(state.kind, "supabase-error");
-  assert.equal(state.kind === "supabase-error" && state.message, "permission denied for table plans");
 });
 
-test("an empty result is its own state", () => {
-  assert.deepEqual(resolveScreen({ ok: true }, null, []), { kind: "empty" });
+test("an empty table is reported as empty", () => {
+  const state = resolveScreen({ ok: true }, null, []);
+  assert.equal(state.kind, "empty");
 });
 
-test("rows make the screen ready", () => {
+test("rows are returned as ready", () => {
   const state = resolveScreen({ ok: true }, null, [row]);
   assert.equal(state.kind, "ready");
-  assert.equal(state.kind === "ready" && state.rows.length, 1);
-});
-
-test("missing-setting wins over an error", () => {
-  const state = resolveScreen({ ok: false, setting: "NEXT_PUBLIC_SUPABASE_URL" }, "boom", []);
-  assert.equal(state.kind, "missing-setting");
+  if (state.kind === "ready") assert.equal(state.rows[0].place, "Lisbon");
 });

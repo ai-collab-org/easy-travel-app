@@ -1,5 +1,9 @@
 import { WEATHER_MISSING, type Day } from "@/lib/plan";
+import { countryName, interestLabel } from "@/lib/options";
+import { formatMoney } from "@/lib/money";
 import type { PlanRow } from "@/lib/screen";
+import HotelSection from "@/components/HotelSection";
+import DownloadButtons from "@/components/DownloadButtons";
 
 const WMO: Record<number, string> = {
   0: "Clear",
@@ -45,55 +49,73 @@ function weatherLine(day: Day): string {
   )} °C${rain}`;
 }
 
+function travellerText(row: PlanRow): string {
+  const adults = `${row.adults} ${row.adults === 1 ? "adult" : "adults"}`;
+  const children = row.children_ages.length
+    ? ` · ${row.children_ages.length} ${
+        row.children_ages.length === 1 ? "child" : "children"
+      }`
+    : "";
+  return `${adults}${children} · ${row.rooms} ${
+    row.rooms === 1 ? "room" : "rooms"
+  }`;
+}
+
 export default function PlanView({ row }: { row: PlanRow }) {
   const firstNull = row.plan.days.findIndex((d) => d.weather === null);
-  const boundary =
-    firstNull > 0 ? row.plan.days[firstNull - 1].date : null;
+  const boundary = firstNull > 0 ? row.plan.days[firstNull - 1].date : null;
+  const interests = row.preferences?.interests ?? [];
+  const pace = row.preferences?.pace;
+  // Supplier IDs stay on the server; the client only needs public facts.
+  const clientRow = row.hotel
+    ? {
+        ...row,
+        hotel: { ...row.hotel, offerId: "", prebookId: null },
+      }
+    : row;
 
   return (
     <section className="plan" id="plan">
       <div className="plan-head">
         <div>
-          <p className="eyebrow">
-            {row.source === "model" ? "Generated plan" : "Sample plan"}
-          </p>
+          <p className="eyebrow">Generated plan</p>
           <h2 className="plan-title">
             {row.place}
             {row.country ? <span>, {row.country}</span> : null}
           </h2>
           <p className="plan-meta">
             {prettyDate(row.start_date, true)} → {prettyDate(row.end_date, true)}
-            {row.preference ? ` · ${row.preference}` : ""}
           </p>
+          <p className="plan-meta">
+            {travellerText(row)} · {row.purpose === "work" ? "Work" : "Leisure"}
+            {row.nationality ? ` · ${countryName(row.nationality)}` : ""}
+          </p>
+          <p className="plan-meta">
+            {interests.length
+              ? interests.map(interestLabel).join(" · ")
+              : "No specific interests"}
+            {pace ? ` · ${pace} pace` : ""}
+          </p>
+          {row.budget_min !== null || row.budget_max !== null ? (
+            <p className="plan-meta">
+              Nightly budget:{" "}
+              {row.budget_min !== null && row.budget_max !== null
+                ? `${formatMoney(row.budget_min, row.currency)}–${formatMoney(
+                    row.budget_max,
+                    row.currency,
+                  )}`
+                : row.budget_min !== null
+                  ? `from ${formatMoney(row.budget_min, row.currency)}`
+                  : `up to ${formatMoney(row.budget_max ?? 0, row.currency)}`}
+            </p>
+          ) : null}
         </div>
-        <a className="btn btn-primary" href={`/api/export/${row.id}`}>
-          <svg
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            aria-hidden="true"
-          >
-            <path
-              d="M12 3v11m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-          Download Excel
-        </a>
+        <DownloadButtons planId={row.id} />
       </div>
 
-      {row.source === "demo" ? (
-        <p className="source-note">
-          Built-in sample — no model key is configured, so this plan came from a
-          template, not an AI generation.
-        </p>
-      ) : null}
-
       <p className="plan-summary">{row.plan.summary}</p>
+
+      <HotelSection key={row.id} row={clientRow} />
 
       <div className="days">
         {row.plan.days.map((day, i) => (
@@ -111,26 +133,11 @@ export default function PlanView({ row }: { row: PlanRow }) {
                 </p>
               ) : null}
 
-              <p
-                className={
-                  day.weather ? "weather" : "weather weather-missing"
-                }
-              >
+              <p className={day.weather ? "weather" : "weather weather-missing"}>
                 {weatherLine(day)}
               </p>
 
               <div className="day-grid">
-                <div>
-                  <h3 className="label">Stay</h3>
-                  <p className="hotel-name">{day.hotel.name}</p>
-                  <p className="hotel-meta">
-                    {day.hotel.area} ·{" "}
-                    <span className={`band band-${day.hotel.band}`}>
-                      {day.hotel.band}
-                    </span>
-                  </p>
-                </div>
-
                 <div>
                   <h3 className="label">Meals</h3>
                   <ul className="meals">
@@ -146,13 +153,13 @@ export default function PlanView({ row }: { row: PlanRow }) {
                 </div>
 
                 <div>
-                  <h3 className="label">Est. cost</h3>
+                  <h3 className="label">Est. daily spend</h3>
                   <p className="cost">
-                    ${Math.round(day.costUSD)}
+                    {formatMoney(day.cost, row.currency)}
                     <span className="cost-unit">
-                      per person / day
+                      per person / day · {row.currency}
                       <br />
-                      incl. accommodation
+                      excl. hotel
                     </span>
                   </p>
                 </div>
@@ -169,18 +176,19 @@ export default function PlanView({ row }: { row: PlanRow }) {
 
       <div className="plan-labels">
         <p>
-          <strong>Suggestion, not a fact.</strong> Hotel names, areas and
-          sightseeing are generated. There is no availability check and no
-          numeric hotel price.
+          <strong>Suggestion, not a fact.</strong> Meals and sightseeing are
+          generated suggestions. Hotel names, photos, ratings and prices come
+          from Nuitee.
         </p>
         <p>
           <strong>Estimate, not a quote.</strong> Each daily figure is for one
-          person, accommodation included. Nothing here is a rate or a booking
-          price.
+          person, meals and local transport only, excluding the hotel. The hotel
+          price is a live supplier price, not a booking.
         </p>
         <p>
           <strong>Nothing is booked.</strong> Weather is live only inside the
-          forecast window; later days are marked unavailable.
+          forecast window; later days are marked unavailable. Verify a hotel
+          price before relying on it.
         </p>
       </div>
     </section>

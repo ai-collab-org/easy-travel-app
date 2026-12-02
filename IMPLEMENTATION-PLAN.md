@@ -1,8 +1,16 @@
 # IMPLEMENTATION-PLAN — Easy Travel AI Agent App
 
-**Status:** DRAFT · Written 26 Nov 2026 · Sources: `PRD.md` (Rev 7) and `TECH-STACK.md` (rev. after Q7).
+**Status:** DRAFT · Written 26 Nov 2026 · Updated 1 Dec 2026 · Sources: `PRD.md` (Rev 11) and `TECH-STACK.md` (v5).
 
 This document answers one question: **in what order, and what is demonstrable at each step?** Every step ends in something you can open on your phone. A step that only ends in a migrated schema or a passing unit test is not a step here — it is half of one.
+
+> **Amendment, 1 Dec 2026 — Phase D, real-time hotels.** The member asked for live Nuitee prices and availability, plus travellers (adults, children with ages), rooms, work/leisure purpose, checkbox preferences and nationality, with no free text. The original Steps 1–10 are **already built**; Phase D adds the new work in dependency order and ends in the same kind of phone-visible state. Decisions: PRD Q16–Q26. Design: `TECH-STACK.md` §3.19. Sandbox credentials are in `.env.local`; the key was exercised on 1 Dec (four endpoints, all 200).
+
+> **Amendment, 2 Dec 2026 — Phase G, daily currency and nightly budget range.** The member asked that the daily estimate follow the currency selection and that a per-night budget range drive a hotel recommendation. Decisions: PRD Q36–Q37. Design: `TECH-STACK.md` §3.8, §3.12 and §3.19. **Built locally 2 Dec.**
+
+> **Amendment, 1 Dec 2026 — Phase F, currency and neutral download buttons.** The member added a hotel-price currency dropdown (INR/USD/CAD/AUD/EUR) and asked that both download buttons start unselected, with the clicked one taking the colour. Phase F is Step 21 and is **built locally**. Decisions: PRD Q34–Q35. Design: `TECH-STACK.md` §3.19.
+
+> **Amendment, 1 Dec 2026 — Phase E, photos and both downloads.** The member added real hotel and room photos with a click-to-expand popup, and a choice of Excel or PDF. Feasibility was verified: `/data/hotel` returned 57 hotel photos and 7 rooms with photos, the rate's `mappedRoomId` matched a room ID, and image URLs returned 200 JPEG. Phase E adds the gallery, the viewer, the PDF route and the two-button download. Decisions: PRD Q27–Q33. Design: `TECH-STACK.md` §3.11 and §3.20. `pdf-lib` is the chosen PDF library and is **not yet run** — Step 18's verify line is what retires that.
 
 **The order in one line:** deploy something, then lock the input, then lock the output shape, then make it real, then protect it, then let people take it away, then polish, then prove it. The two unknowns that could invalidate everything (can a real plan be produced, and are the labels actually enforced) are retired by **Step 4**, before export, polish, or any audit is built on top.
 
@@ -11,9 +19,9 @@ This document answers one question: **in what order, and what is demonstrable at
 ## Before Step 1 — two minutes of decisions
 
 1. **Resolved — the old app is preserved.** Branch `chaseboard-app` points at `e6f0092`, which holds the Chaseboard screen, its components and its test. Steps 1 and 9 replace the screen on `main`; `chaseboard-app` is not touched again. To see the old app: `git checkout chaseboard-app`. Do not commit new work to that branch.
-2. **The sample itinerary (A19).** If you have not supplied one when Step 3 begins, I use a provisional day shape — hotel (name, area, band), two meal suggestions, one travel-time figure, one USD figure, three sightseeing lines — and record in `REPORT.md` that the per-day volume is provisional until your sample replaces it.
+2. **The sample itinerary (A19).** If you have not supplied one when Step 3 begins, use a provisional day shape — two meal suggestions, one travel-time figure, one non-hotel USD estimate, three sightseeing lines (the hotel is now trip-level, PRD Q20) — and record in `REPORT.md` that the per-day volume is provisional until your sample replaces it.
 3. **Brand assets.** If none exist, I build in a single strong direction of my own (per the operating rules) and list what to replace.
-4. **Credentials.** `.env.local` now holds `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` for the existing project. Still blank and needed later: `SUPABASE_SERVICE_ROLE_KEY` (Step 6), `MODEL_API_KEY` / `MODEL_ID` / `MODEL_BASE_URL` (Step 4), `RATE_LIMIT_SALT` (Step 6). Steps 1–3 need none of them. Never paste a service-role or model key into chat.
+4. **Credentials.** `.env.local` holds `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `MODEL_API_KEY` / `MODEL_ID` / `MODEL_BASE_URL` (set and verified 1 Dec) and now **`HOTEL_API_KEY`** (the supplied `sand_` key) with `HOTEL_API_BASE_URL=https://api.liteapi.travel/v3.0`. Still blank and needed only for the planned guardrails: `SUPABASE_SERVICE_ROLE_KEY`, `RATE_LIMIT_SALT`. Never paste a service-role, model or hotel key into chat; the file is git-ignored.
 
 ---
 
@@ -32,7 +40,7 @@ This document answers one question: **in what order, and what is demonstrable at
 | 9 | Polish at 375 and 1440 | A page that looks deliberate on both | 45 min | Do this once the behaviour is right, not before |
 | 10 | Audits, screenshots, report | The final live URL + `REPORT.md` | 35 min | Proof, not features |
 
-**Total: ~380 minutes.** If you have three hours, stop after Phase A — that is a working product.
+**Total: ~380 minutes** for Steps 1–10, **plus ~325 minutes for Phase D (Steps 11–16)**, **~190 minutes for Phase E (Steps 17–20)**, **~40 minutes for Phase F (Step 21)** and **~90 minutes for Phase G (Steps 22–23)**. If you have three hours, stop after Phase A — that is a working product; Phase D is the hotel addition, Phase E is photos plus the second download format, Phase F is currency plus the neutral download buttons, and Phase G is daily-currency figures plus the nightly budget range.
 
 ---
 
@@ -52,13 +60,13 @@ This document answers one question: **in what order, and what is demonstrable at
 **45 min.** Retires: the input contract and the date maths — the two things every later step assumes.
 
 ### Step 3 — The output contract, rendered from a fixture
-**Build:** the Zod plan schema (per-day hotel name/area/band, meals, travel time, `costUSD` per person incl. accommodation, sightseeing prose, nullable weather); the day-by-day component; a hand-written fixture that satisfies it; the label check (estimate, suggestion, booking disclaimer, weather-gap sentence when a weather value is null).
+**Build:** the Zod plan schema (per-day hotel name/area/band, meals, travel time, `costUSD` per person incl. accommodation, sightseeing prose, nullable weather); the day-by-day component; a hand-written fixture that satisfies it; the label check (estimate, suggestion, booking disclaimer, weather-gap sentence when a weather value is null). **Historical:** the hotel/cost part is superseded by Step 15 (PRD Q20, Q25); keep the meals, travel time, sightseeing, weather and label mechanics.
 **See:** on the phone, a complete, labelled, day-by-day plan with "Weather information is not available for these dates" on each day — because the fixture has null weather. This is the UI and the contract, proven without the model in the room.
 **Verify:** `node --test tests/plan-schema.test.ts` — the fixture passes; five broken variants fail (numeric hotel price, unknown band, missing day, day outside the range, negative cost). `node --test tests/labels.test.ts` — a fixture with the estimate label stripped gets it re-added, and one with a null weather day must contain the gap sentence. Playwright asserts the rendered plan shows all five contents per day.
 **40 min.** Retires: the plan shape. This is the most expensive thing to change later; it is fixed here, with a fixture, before the model touches it.
 
 ### Step 4 — Real generation
-**Build:** `POST /api/itinerary` — validate input, build the prompt with the confirmed rules (per-day volume from the sample, no invented weather, no prices, bands only, one USD figure per person incl. accommodation), one model call, schema validation, label check, return. A 120 s timeout. On model failure or invalid output: the exact generic message and no plan.
+**Build:** `POST /api/itinerary` — validate input, build the prompt with the confirmed rules (per-day volume from the sample, no invented weather, no prices, bands only, one USD figure per person incl. accommodation), one model call, schema validation, label check, return. A 120 s timeout. On model failure or invalid output: the exact generic message and no plan. **Historical:** the hotel/price rules are superseded by Step 15 (the model now emits neither hotel nor accommodation cost).
 **See:** on the phone, submit a real trip and get a real generated plan that looks like the fixture did. Submit again and get a different one.
 **Verify:** three live runs of the same trip, all schema-valid and fully labelled; one forced failure (`MODEL_ID` set to an invalid value in a preview deployment) returns exactly "Application is not able to cater your request" and renders no plan; the run time is recorded in `WORKLOG.md` (it must sit well under 300 s).
 **50 min.** Retires: the biggest unknown in the build. If a 31-day plan cannot be produced reliably, the plan changes here, not at Step 10.
@@ -73,8 +81,8 @@ This document answers one question: **in what order, and what is demonstrable at
 - [ ] The live URL loads on a 375 px phone, one column, no horizontal scroll.
 - [ ] A location can only be chosen from the dropdown; no free text reaches the plan.
 - [ ] All four date rules are enforced on the server, not just the picker.
-- [ ] One real trip produces a plan with hotel (name, area, band), meals, travel time, one USD figure per person incl. accommodation, and sightseeing prose — every day.
-- [ ] Every cost and every place carries its label; no numeric hotel price appears anywhere.
+- [ ] One real trip produces a plan with hotel (name, area, band), meals, travel time, one USD figure per person incl. accommodation, and sightseeing prose — every day. *(Historical shape; Step 15 replaces the hotel and cost parts.)*
+- [ ] Every cost and every place carries its label; no numeric hotel price appears anywhere. *(Historical: Phase D deliberately shows a numeric live hotel price, labelled; the "no invented price" rule still holds.)*
 - [ ] A day without weather says exactly "Weather information is not available for these dates"; a partly covered range states where data stops.
 - [ ] Malformed model output never reaches the screen; the generic message does.
 - [ ] `npm run build` and the unit suite pass.
@@ -125,7 +133,7 @@ This document answers one question: **in what order, and what is demonstrable at
 **See:** the final live URL on your phone, plus the screenshots in `REPORT.md`.
 **Verify:**
 - 16/16 bad submissions refused, 0 plans produced; empty preference still produces a plan.
-- 20-trip audit: 0 weather claims without live data, 0 missing labels, 0 numeric hotel prices, 0 "quote/rate/booking price" phrasing, all bands in {budget, mid, premium}.
+- 20-trip audit: 0 weather claims without live data, 0 missing labels, 0 numeric hotel prices, 0 "quote/rate/booking price" phrasing, all bands in {budget, mid, premium}. *(Hotel/band part superseded by Phase D; run metrics 12–16 instead.)*
 - 10/10 weather failures produce a labelled plan; 10/10 generation failures produce the generic message.
 - A secret scan of the built output: `grep -rlF -- "$SUPABASE_SERVICE_ROLE_KEY" .next >/dev/null && echo LEAK || echo clean` (prints no key), plus the same for the model key — both clean.
 - `npm run build` passes on the final commit.
@@ -141,19 +149,216 @@ This document answers one question: **in what order, and what is demonstrable at
 
 ---
 
+## Phase D — real-time hotels (added 1 Dec 2026)
+
+**Order in one line:** lock the new form first, then destination, then live hotels, then selection and prebook, then the plan and export, then audits and deploy. Each step's "See" line is the phone gate; do not start the next step until it is read.
+
+### Step 11 — Form contract v2, with no hotel calls yet (~60 min)
+
+**Build:** adults (1–9), children count then one age picker per child (0–17), rooms (1–5), purpose (Leisure/Work), interests (eight checkboxes) and pace (one of three), nationality selector defaulting to India. Remove the preference textarea completely. Add the occupancy auto-split and the summary line. Extend client and server validation with the cross-field rules (room/guest limits, every child has an age, checkout = end + 1). Extend date tests for the checkout rule. **No Nuitee call in this step.**
+
+**See:** on the phone, fill the form for 2 adults + 1 child aged 8 in 2 rooms; the summary reads "Room 1: 2 adults + 1 child (8); Room 2: 2 adults" (distribution may differ but is shown). Submitting with no interests is accepted; 6 rooms, 10 guests, or a child with no age is refused with a specific message and nothing is generated.
+
+**Verify:** `npm test` — occupancy 16/16, child-age 0/17/18 boundaries, rooms/guests limits, checkout rule; Playwright at 375 px submits the bad set and asserts each message and that no plan appears. `grep -r "textarea" components/` returns nothing.
+
+**Retires:** the input contract that every hotel call depends on.
+
+### Step 12 — Destination via Nuitee places, weather still works (~35 min)
+
+**Build:** point `/api/locations` at Nuitee `/data/places?textQuery=…&type=locality`; cache in `place_cache` (or an in-process cache until the table lands); store `placeId` with the selection; geocode the selected name + address with Open-Meteo for weather coordinates/timezone (A26). Keep the Open-Meteo geocoder as the fallback when Nuitee places fails.
+
+**See:** on the phone, typing "Lon" offers London places from Nuitee; selecting one fills the field; the weather still appears in the plan. With `HOTEL_API_KEY` temporarily invalid, the dropdown still works through the fallback and the hotel section later says why.
+
+**Verify:** `curl "/api/locations?q=Paris"` → 8 or fewer results with `placeId`; a unit test for the fallback path; one bad-key run (server log only) showing the fallback, not a crash.
+
+**Retires:** the destination → `placeId` bridge, which the whole hotel flow needs.
+
+### Step 13 — Live hotel list (~70 min)
+
+**Build:** `POST /api/hotels/search` — validate occupancy/nationality, call `/hotels/rates` (`placeId`, USD, `maxRatesPerHotel=1`, `roomMapping=true`, `limit≈20`), merge content with `/data/hotels?hotelIds=…`, rank by purpose, return up to 10 offers. UI: hotel section below the itinerary with photo, name, stars, rating, address, stay total, per-night average, taxes line, "searched at" time, the sandbox note, loading state, empty state, error state, disabled button while searching. A hotel failure must leave the plan untouched.
+
+**See:** on the phone, generate a plan for Paris in January, then see up to 10 real hotel cards with photos and USD totals; pull the network or use a bad key and see "Hotels unavailable — the plan is still here", not a dead page.
+
+**Verify:** one sandbox run recorded in `WORKLOG.md` with hotel count, cheapest total and the occupancy sent; a unit test on the merge (rates has no content — §9 of the stack) and ranking; a Playwright run with a mocked rates response for the three states; a check that no card field is derived that Nuitee did not return.
+
+**Retires:** the biggest unknown — whether real inventory and prices appear for the trips this app sells.
+
+### Step 14 — Selection, Prebook, and persistence (~60 min)
+
+**Build:** select a card; the `verifyHotel` server action with the `offerId`; show "Price verified at HH:MM" and the final price; if `priceDifferencePercent` is non-zero, show the old and new price and a plain sentence; if prebook fails, return the card to "not verified" with "Search again". Save the party, preferences, nationality and the chosen hotel snapshot on the plan (additive Supabase migration listed in the stack §3.5); the plan list and refresh show the same selection.
+
+**See:** on the phone, choose a hotel, verify; the price and the verified time stay after a refresh. Force a price-change response (mock) and see both prices, not a silent swap.
+
+**Verify:** migration applied and existing 13 rows read fine; 10 prebook runs with the sandbox, each returning a price or a handled failure; a Playwright run for the change note and for prebook failure; `select` on `plans` shows no guest name/email/phone/document columns.
+
+**Retires:** "the price was verified", which is the only hotel claim stronger than "live search".
+
+### Step 15 — Plan v2 and the spreadsheet (~60 min)
+
+**Build:** prompt v2 — structured interests/pace/purpose, no hotel naming, pricing or availability; plan schema v2 with **no hotel field**; daily `costUSD` relabelled as estimated non-hotel spend per person; renderer shows the selected hotel once at the top (or "no hotel selected yet") and the new cost label; **Excel** export v2 with the hotel block on sheet 1 and updated Notes (the PDF route is Phase E); the exact weather-gap sentence stays.
+
+**See:** on the phone, a full plan with the selected hotel, daily non-hotel estimates, live weather where available, and an `.xlsx` that opens with both sheets and every label.
+
+**Verify:** schema tests fail a plan containing a hotel field or an accommodation-inclusive cost label; the label check adds the fixed hotel and estimate labels; the downloaded file parses with the hotel total and Notes lines present; three live generations show no hotel name from the model.
+
+**Retires:** the model's last remaining involvement with hotels, and the old money label that would double-count.
+
+### Step 16 — Audit, deploy, report (~40 min)
+
+**Build:** nothing new. Run the PRD metrics 12–16, take 375 px and 1440 px screenshots of the form, plan, hotel list and verified state, deploy, and write `REPORT.md` + `WORKLOG.md` lines with real output.
+
+**See:** the live URL on your phone with the same flows, including the sandbox note.
+
+**Verify:** occupancy fidelity 16/16; hotel fields traceable to a Nuitee response in 10/10; prebook/price-change/failure 10/10; 0 guest PII columns; secret scan of `.next` for `HOTEL_API_KEY` value prints `clean`; `npm test` and `npm run build` pass; deployed URL fetched with `curl -sI` → 200; one deployed hotel search and one prebook recorded.
+
+**Retires:** "the sandbox works on my machine".
+
+**Phase D exit criteria — tick each:**
+- [ ] The form has no textarea and no free-text preference; every preference value comes from the fixed set.
+- [ ] The occupancy summary equals the array actually sent to Nuitee, for 16/16 parties.
+- [ ] Up to 10 live sandbox hotels render with photo, rating, total and per-night average; the sandbox note is visible.
+- [ ] A hotel failure leaves the plan readable and labelled.
+- [ ] Selection + Prebook shows a verified price and time; a price change is shown, never hidden.
+- [ ] The saved plan still shows the selected hotel after refresh.
+- [ ] No booking, payment or guest PII exists in the UI or the schema.
+- [ ] The model never names or prices a hotel; the daily figure is labelled excluding hotel.
+- [ ] `npm test`, `npm run build`, the deployed URL and the secret scan all pass with pasted output.
+
+---
+
+## Phase E — photos and both downloads (added 1 Dec 2026)
+
+**Order in one line:** prove the photo source and the viewer, then prove the PDF bytes, then ship the two buttons, then audit and deploy. The gallery and the PDF are independent; but the download UI ships only after both files open.
+
+### Step 17 — Photo gallery and viewer (~60 min)
+
+**Build:** `GET /api/hotels/photos?hotelId=…` — call Nuitee `/data/hotel` once, validate every URL's host (HTTPS on a public host; local and private hosts refused), cap at **12 hotel photos**, return room photo groups keyed by room ID, cache 5 minutes. UI: "View photos" on each hotel card; a grid of fixed-aspect thumbnails with `width`/`height`, `loading="lazy"`, `decoding="async"`, supplier captions as alt text (fallback "Hotel photo"); for the selected offer, a room strip using its `mappedRoomId` (up to **4** photos). A native `<dialog>` viewer with caption, "3 of 12", previous/next, close, `Esc`, arrow keys, focus trap and focus return, background scroll lock, controls ≥ 44 px at 375 px. Labelled fallbacks: "More photos are unavailable right now" (details failed), "Room photos unavailable" (no room photos), a neutral tile on image error. Credit "Photos: Nuitee". No rehosting, no download button.
+
+**See:** on the phone, open a real Paris hotel, browse its hotel photos, select an offer and see the room photos that actually belong to that room, tap one to enlarge, move next/previous, close, and confirm focus and scroll behave. A room with no photos shows the room fallback without hiding the hotel gallery.
+
+**Verify:** `curl "/api/hotels/photos?hotelId=lp1beec"` → 200 with ≤12 hotel photos and a room group for the mapped ID; unit tests for the URL policy, the 12/4 caps, the caption fallback and the mapped-room lookup; a recorded live smoke (`scripts/hotel-smoke.mjs`) prints photo counts; Playwright at 375 px opens the dialog, checks `Esc`, arrows, focus return, `body` scroll lock, alt text and 44 px boxes; one screenshot of the gallery and one of the dialog looked at.
+
+**Retires:** the photo source, the offer→room mapping and the popup contract.
+
+### Step 18 — The PDF document route (~60 min)
+
+**Build:** add `pdf-lib`; create one shared plan formatter that both exports use for days, labels, hotel facts and Notes. `GET /api/export/:id?format=pdf` — load the saved plan, draw A4 portrait (595×842 pt), product colours on the cover and section headers, trip summary, selected-hotel block, one embedded `main_photo` (5 s timeout, capped dimensions), then every day's meals, travel time, non-hotel estimate, sightseeing and weather (including the gap sentence), and a repeated footer with the estimate/live-price labels, "nothing is booked", the sandbox note when applicable, photo credit and page number. On image failure, draw a labelled "Hotel photo unavailable" box and continue. **No offer ID, prebook ID, hotel URL or booking link anywhere.**
+
+**See:** generate a PDF for a real trip, open it, and read every page on the phone and on a laptop — the photo (or placeholder), all days, all labels, the footer and the page numbers.
+
+**Verify:** `npm run build`; a node test calls the builder with a fixture and asserts page count, day count, label strings and placeholder behaviour; `curl '/api/export/<id>?format=pdf'` → 200 with `content-type: application/pdf`; `file` → `PDF document`; open the file and read every page; a forced bad image URL still returns a PDF with the placeholder; `pdftotext` (or the formatter's output) shows no `offerId`/`prebookId` value; record generation time in `WORKLOG.md`.
+
+**Retires:** PDF feasibility — the one item marked `UNVERIFIED` in the stack.
+
+### Step 19 — Two download buttons and the Excel update (~30 min)
+
+**Build:** replace the single Download button with **"Download Excel"** and **"Download PDF"** sharing one loading/error pattern; wire `/api/export/:id?format=xlsx` and `?format=pdf`; set sensible filenames from the destination and dates. The Excel route gains the selected hotel's public details (name, address, stars, rating, room summary, total, per-night average, verified time) and keeps its text-only layout; both documents use the same labels and the same "no IDs or links" rule.
+
+**See:** on the phone, download both from the same plan; open the `.xlsx` (two sheets, hotel row, notes) and the `.pdf` (photo, all days, labels); a failed format shows a specific message and the other still works.
+
+**Verify:** Playwright downloads both and saves them; a node test parses the `.xlsx` (sheet names, hotel row, labels) and the `.pdf` (`file`, page count, text extraction); screen vs file day counts match 10/10; grep both generated files for the offer ID and the hotel URL → 0 matches; one deliberate PDF failure (bad image) still yields a file.
+
+**Retires:** "the traveller can take it away in the format they want".
+
+### Step 20 — Photo and download audit, deploy, report (~40 min)
+
+**Build:** nothing new. Run PRD metrics 17–20; take 375 px and 1440 px screenshots of the gallery, the viewer, the two buttons and the opened PDF; deploy; write `REPORT.md` and `WORKLOG.md` with real output.
+
+**See:** the live URL on your phone with the gallery, popup, both downloads and the sandbox note.
+
+**Verify:** 10-gallery audit (all photos from Nuitee, room photos match `mappedRoomId`, 0 invented URLs); 10/10 dialog keyboard/focus checks; 10/10 both files valid and labelled; 0 offer/prebook IDs or booking links; 0 rehosting endpoints; `npm test`, `npm run build`, secret scan clean; deployed URL `curl -sI` → 200; one deployed gallery and one deployed PDF opened.
+
+**Retires:** "photos and the PDF work on my machine".
+
+**Phase E exit criteria — tick each:**
+- [ ] Every hotel card shows its Nuitee main photo; no broken-image icon appears on a failure.
+- [ ] The gallery loads at most 12 hotel photos and 4 room photos; room photos match the selected offer's `mappedRoomId`.
+- [ ] The popup opens by click and keyboard, closes with `Esc`, moves with arrows, returns focus and locks background scroll, at 375 px and 1440 px.
+- [ ] Every photo has non-empty alt text; supplier captions are used where present.
+- [ ] The PDF opens at A4 portrait with the selected hotel photo or the labelled placeholder, every day, every label and page numbers.
+- [ ] The Excel opens with both sheets, the hotel's public details and no embedded photo.
+- [ ] Both buttons work from the same plan; a failure in one does not break the other.
+- [ ] Neither file contains an offer ID, prebook ID, hotel URL or booking link.
+- [ ] `npm test`, `npm run build`, the deployed URL and the secret scan all pass with pasted output.
+
+
+---
+
+## Phase F — currency choice and neutral download buttons (added 1 Dec 2026)
+
+### Step 21 — Five hotel-price currencies and unselected download buttons (~40 min)
+
+**Build:** add a currency enum (`USD`, `INR`, `CAD`, `AUD`, `EUR`), the `plans.currency` column, and the form dropdown. Send the chosen currency to Nuitee rates and require the same currency back from prebook; refuse conversion. Format hotel money on screen with the currency symbol plus ISO code, and use ISO codes in Excel/PDF because the standard PDF font has no ₹ glyph. Keep the daily non-hotel estimate in USD and label it USD. Replace the filled Excel download button with a client component where both buttons start outlined; clicking one gives only that button the brand colour.
+
+**See:** generate a plan with INR chosen; every hotel card, the verified price, the Excel and the PDF show INR; switch to USD and see USD; the two download buttons look identical on load, and clicking Excel colours only Excel.
+
+**Verify:** sandbox rates and prebook for INR/CAD/AUD/EUR (done: INR 104,392.89, CAD 1,598.86, AUD 1,688.11, EUR 1,026.46; INR prebook 104,392.89); `npm test` currency cases; Playwright INR flow (prices `₹91,439`); browser button check (`btn btn-ghost` before, `btn btn-selected` after); file labels carry the intended ISO code; no conversion path exists.
+
+**Retires:** the "USD only" assumption and the pre-highlighted Excel button.
+
+**Phase F exit criteria — tick each:**
+- [x] The form offers INR, USD, CAD, AUD and EUR.
+- [x] The chosen currency is saved on the plan and sent to rates/prebook.
+- [x] A prebook in another currency is refused rather than converted.
+- [x] Screen shows the symbol and ISO code; files show the ISO code.
+- [x] Daily non-hotel estimates remain explicitly USD.
+- [x] Both download buttons are outlined on load; only the clicked one fills with the brand colour.
+
+
+---
+
+## Phase G — daily currency and nightly budget range (added 2 Dec 2026)
+
+**Order:** make the generated daily figure use the plan currency first, then add the budget fields, filtering and badge. Neither step changes the saved plans of the previous phases beyond one additive migration.
+
+### Step 22 — Daily estimate in the chosen currency (~30 min)
+
+**Build:** rename the plan's `costUSD` to `cost` (schema, prompt, renderer, Excel, PDF); pass the currency ISO code into the prompt; tell the model to estimate meals and local transport in that currency, with no conversion. Label the day figure with the currency symbol and ISO code on screen, and with the ISO code in both files. Keep the "excluding hotel" and "estimate" labels. Existing USD rows keep `cost` values and read as USD.
+
+**See:** generate an INR plan and an EUR plan; every day shows the amount in ₹/€ with INR/EUR beside it, and the PDF/Excel carry the ISO code. No daily figure says USD on a non-USD plan.
+
+**Verify:** unit tests on the schema accept `cost` and reject <= 0; a fixture plan in INR renders three different labels from a USD plan; Playwright INR run; open the PDF and read a day line; Excel header/notes name the plan currency; model output is checked for the currency code in the prompt.
+
+**Retires:** the USD-only daily estimate and the mixed-currency page.
+
+### Step 23 — Nightly budget range and best-value badge (~60 min)
+
+**Build:** add nullable `budget_min`/`budget_max` columns and input fields (numeric, optional, chosen currency, per all rooms per night; validate 0 ≤ min ≤ max, max > 0). Save them with the plan. In the hotel section, filter to the range: hide out-of-range offers, show "N offers outside your range" and a view-only "Show all offers" that does not change the saved range or badge. Badge one in-range hotel "Best value in your range" using rating ÷ per-night, tie higher rating then lower total, no ratings → cheapest. If none match, show "No hotels inside your range" plus nearest above/below and no badge. The badge never auto-selects.
+
+**See:** on the phone, set a range around the middle-priced offers; only those cards remain, one carries the badge, and the hidden count is accurate. Widen the view with "Show all offers" and confirm the badge and saved range do not change. Set a range with no match and see the nearest-offer state.
+
+**Verify:** 16 unit cases (blank, min only, max only, both, min > max, max = 0, no match, one match, tied ratings, no ratings) on the filter and badge; Playwright runs for filter, show-all, and no-match; a saved plan keeps `budget_min/max` after refresh; no extra Nuitee call when only the range/view changes; the recommendation is not auto-prebooked.
+
+**Retires:** the unbounded hotel list and the undefined "recommendation".
+
+**Phase G exit criteria — tick each:**
+- [x] Daily estimates use the plan currency with symbol + ISO code; files use the ISO code.
+- [x] No conversion code or FX dependency exists.
+- [x] Optional min/max fields validate and save; blank means any price.
+- [x] Out-of-range offers are hidden with an accurate count; "Show all offers" is view-only.
+- [x] Exactly one in-range hotel is badged by the deterministic rating ÷ price rule; none is auto-selected.
+- [x] No match shows nearest offers and no badge.
+- [x] Tests, build and the local flows pass with pasted output.
+
+---
+
 ## Decisions most expensive to reverse, and where they happen
 
 | Decision | Step | Why it is there, and what it would cost to undo later |
 |---|---|---|
-| **Stateless: no identity, nothing stored** | 1 | Step 1 deploys a page with no login and no storage. If you want history, you find out in minute 20 — not after six months of plans that were never saved. This is the most expensive one (§8 of the stack). |
-| **Location is a controlled search, never free text** | 2 | Every later step assumes a resolved place with coordinates. Free text later changes the input, the weather mapping and the validation. |
-| **The plan JSON contract** | 3 | The renderer, the schema, the prompt, the label check and the spreadsheet all hang off it. Fixed with a fixture before the model exists, so a change is one file, not four. |
+| **Stateless: no identity, nothing stored** | 1 | Superseded by D21: plans are stored anonymously. The remaining irreversible choice is **no identity**, which is what would block "my trips" later. |
+| **Location is a controlled search, never free text** | 2 | Every later step assumes a resolved place. Step 12 adds the Nuitee `placeId`; the place object and the weather geocode now hang off it. |
+| **The plan JSON contract** | 3 / 15 | The renderer, the schema, the prompt, the label check and the spreadsheet all hang off it. Step 15 changes it once: hotel removed, cost relabelled. |
 | **Weather is nullable, and the gap is a state** | 3 (fixture) / 5 (live) | Baked into the schema (`weather: null`), the prompt and the label check. Discovering it needed to be an error instead would touch all three. |
 | **One model call, one structured response** | 4 | Per-day calls or streaming would change the route, the UI and the prompt. Retired by a 31-day real run in Step 4. |
-| **Service-role DB only, no browser client** | 6 | Switching to browser reads needs RLS policies and a second access path. Cheap now, a security review later. |
-| **Download is the only artifact** | 7 | If history ever appears, the download becomes a fallback and Step 7 is rebuilt around stored plans. |
+| **One hotel per trip, chosen by the traveller, snapshot stored** | 14 | The plan's hotel reference, the saved row, the export and the verified-price state all depend on it. Per-day hotels later would be a different booking model. |
+| **Hotel money is Nuitee money, never generated or converted** | 13 | If it were relaxed, every honesty metric (C9) would need re-testing. Keeping it means the model never touches hotel fields. |
+| **Photos are supplier URLs, never rehosted** | 17 | The gallery, the PDF photo and the terms story all depend on it. Rehosting later adds storage, licensing and takedown work. |
+| **One shared formatter, two documents** | 18 / 19 | Excel and PDF must agree on every label and day. Duplicating layout logic would let the two files drift and break metric 19. |
+| **PDF is server-rendered from plan JSON** | 18 | Moving to a browser print or an external service would change the route, the bundle and the failure model; the current path is one in-memory function. |
+| **Download is the only artifact** | 7 | Superseded by D21 for storage; the download remains the portable artifact and is rebuilt around the selected hotel in Steps 15, 18 and 19. |
 
-The rule that puts them in this order: **the earlier a decision is made, the fewer things sit on top of it.** Steps 1–4 carry every irreversible choice the product has.
+The rule that puts them in this order: **the earlier a decision is made, the fewer things sit on top of it.** Steps 1–4, 14, 17 and 18 carry every irreversible choice the product has.
 
 ---
 
@@ -166,8 +371,14 @@ Drop in this order, and say in `REPORT.md` what was dropped:
 3. **Step 6's places cache** — the type-ahead still works, it just re-queries.
 4. **Step 6's Postgres rate limit** — keep the provider's hard spend cap only, and record that the endpoint is unprotected.
 5. **Step 10's 20-trip audit** — run 8 trips instead, and state the sample size rather than claiming 20.
+6. **Step 13's hotel-card polish** — keep photo, name, stars, rating, total and per-night; drop extra spacing, hover effects and the sort control.
+7. **Step 14's saving of the full party/preference set** — keep the hotel snapshot and the plan itself; drop the extra columns temporarily and record it.
+8. **Step 16's screenshot set** — keep the four states; drop retakes that only differ by spacing.
+9. **Step 17's viewer motion and polish** — keep the keyboard support, focus return, alt text and 44 px controls; drop fades and transitions.
+10. **Step 18's PDF cover styling** — keep the A4 layout, content, labels, photo/placeholder and footer; drop decorative colour blocks and cover art.
+11. **Step 19's extra hotel fields in Excel** — keep name, address, total and verified time; drop stars/rating if time is short.
 
-**Never drop, whatever the clock says:** the schema validation, the label check, the weather-gap sentence, the two mandatory-field validations, the generic message on generation failure, the spend cap, and the attribution. Those seven are the product's honesty; everything else is arrangement.
+**Never drop, whatever the clock says:** the schema validation, the label check, the weather-gap sentence, the mandatory-field validations, the generic message on generation failure, the spend cap, and the attribution; **plus the sandbox "not bookable" note, the occupancy summary matching the request, the search-time stamp on every hotel price, and the rule that only Prebook is shown as verified; and for Phase E: the photo host check, the 12/4 caps, the popup's Esc/focus/alt behaviour, both download formats producing openable labelled files, the single-photo rule, the labelled PDF placeholder, and the no-IDs/no-links rule.** Those are the product's honesty; everything else is arrangement.
 
 ---
 
@@ -178,10 +389,14 @@ Drop in this order, and say in `REPORT.md` what was dropped:
 - The repo's `test` script points `node --test` at `tests/*.test.ts` (the old board test was removed), so units use the same runner — no new framework. `playwright-core` was already installed and drives the one browser flow through the local Chrome; `@playwright/test` was not needed.
 - Every step appends one line to `WORKLOG.md`: what was built → the command → what it actually printed.
 - Anything not run is written `UNVERIFIED:` in `REPORT.md`. A screenshot nobody looked at is not evidence.
+- Nuitee tests split in two: **recorded fixtures** in the unit/Playwright suite (no network, deterministic) and **one live sandbox smoke** per build that spends vendor calls and records hotel count, price and prebook result in `WORKLOG.md`. A live smoke is required before claiming the hotel step works, but is not part of `npm test`.
+- A photo step is done only when the gallery and popup were looked at at 375 px and 1440 px; a photo that does not load must show a labelled tile, never a broken-image icon.
+- A PDF step is done only when the generated file was **opened and read page by page**, `file` says `PDF document`, and the page count matches the plan length; "the route returned 200" is not proof of a readable PDF.
+- Both downloaded files are checked for label survival and for the absence of offer IDs and booking links before either download is called done.
 
 ---
 
-## Build status — 26 Nov 2026 (actual, not planned)
+## Build status — 26 Nov 2026, updated 1 Dec 2026 (actual, not planned)
 
 The member asked for the whole working app in one instruction, so the per-step phone gates were collapsed into one vertical slice. What exists now:
 
@@ -192,10 +407,23 @@ The member asked for the whole working app in one instruction, so the per-step p
 | 3 Plan shape | DONE | Zod schema + day-by-day renderer; fixture plan rendered |
 | 4 Generation | DONE | DeepSeek `deepseek-chat` through `https://api.deepseek.com/v1`; two real plans generated in 5–6 s each, schema-valid, saved, and labelled "Generated plan" |
 | 5 Weather | DONE | live forecast inside the window; later days labelled; weather failure never errors |
-| 6 Database | **PARTIAL** | `plans` table, RLS, four anon policies, grants, 2 demo rows. **Not built:** rate limit, `gen_error`, `places` cache |
-| 7 Download | DONE | real `.xlsx`, two sheets, labels and attribution |
+| 6 Database | **PARTIAL** | `plans` table, RLS, four anon policies, grants (demo rows since deleted). **Not built:** rate limit, `gen_error`, `place_cache` |
+| 7 Download | DONE | real `.xlsx`, two sheets, labels and attribution; Phase E adds the PDF |
 | 8 Regenerate | DONE | submitting again creates a new saved plan; the old one stays in the list |
 | 9 Polish | DONE | 18/18 contrast pairs pass; no horizontal overflow at 375 |
 | 10 Audit | PARTIAL | build, tests, page, export and form flow verified; the full 20-trip audit was not run |
+| 11 Form v2 | **DONE** | Adults, child ages, rooms, purpose, checkboxes, nationality; textarea removed; occupancy summary shown |
+| 12 Nuitee places | **DONE** | Nuitee type-ahead returns `placeId`; Open-Meteo geocode fills weather coordinates; fallback kept |
+| 13 Hotel list | **DONE** | `/api/hotels/search` returned 10 Paris offers; content merged; cards show photos, rating and totals |
+| 14 Select + prebook | **DONE** | Prebook verified USD 4,492.96, badge shown; snapshot saved on the plan |
+| 15 Plan/export v2 | **DONE** | Plan schema has no hotel; daily label says excl. hotel; Excel has hotel block and Notes |
+| 16 Hotel audit + deploy | **PARTIAL** | Sandbox note and local smoke done; full 16/20-party audit and deploy not run |
+| 17 Photo gallery + viewer | **DONE** | 12 hotel + mapped-room photos; dialog opens/closes; broken-image fallback |
+| 18 PDF route | **DONE** | A4 PDF with embedded hotel photo, 2 pages read, labels and page numbers |
+| 19 Two downloads + Excel update | **DONE** | Both buttons return valid files; Excel hotel block; no offer/prebook IDs found |
+| 20 Photo/download audit + deploy | **PARTIAL** | Local gallery/PDF/screenshots and file checks done; deploy not run |
+| 21 Currency + button states | **DONE** | INR/CAD/AUD/EUR rates and INR prebook verified; INR UI showed ₹91,439; buttons ghost → selected |
+| 22 Daily currency | **DONE** | INR plan showed ₹3,500/₹4,000 per day labelled INR; Excel header `INR`; PDF `INR 3,500` |
+| 23 Budget range + badge | **DONE** | ₹22,000–₹26,000 showed 3 in range / 7 outside, badge on Hôtel Malte, show-all revealed 10, no-match showed 3 nearest and no badge |
 
-Also not built from the stack: Tailwind (the repo's own CSS is used), `@playwright/test`, rate limiting, the error table, and the places cache. Each is recorded in `REPORT.md`.
+Also not built from the stack: Tailwind (the repo's own CSS is used), `@playwright/test`, rate limiting, the `gen_error` table, and the `place_cache` table. Each is recorded in `REPORT.md`. **Phases D, E, F and G are built and running locally; nothing is deployed.**

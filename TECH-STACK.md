@@ -1,10 +1,18 @@
 # TECH-STACK — Easy Travel AI Agent App
 
-**Status:** DRAFT, v1 · Written 26 November 2026 · Inputs: `PRD.md` (Rev 5, all questions decided) and **100 users**.
+**Status:** DRAFT, v5 · Written 26 November 2026 · Updated 2 December 2026 · Inputs: `PRD.md` (Rev 11) and **100 users**.
 
 This document answers one question: **what do we build it with, and why that?** Every choice below is paired with the PRD constraint that forced it. Where a choice is only a preference, it is labelled as one and it is not in the stack.
 
 > **Amendment, 26 Nov 2026 (after the build instruction).** Plans are now stored in Supabase and read with the publishable browser key. This supersedes §3.5's service-role-only access and §3.6/§3.7's "nothing stored". One table, `plans`; RLS on; anon select/insert/update/delete; grants in the same migration. There is still no auth, so anyone with the project URL and that publishable key can read, insert, update and delete every saved plan. The model key, if added later, stays server-side. With no model key configured, the app falls back to a clearly labelled built-in sample — the model path is implemented but has not been run.
+
+> **Amendment, 1 Dec 2026 (real-time hotels).** Nuitee Connect (LiteAPI v3.0) is added as a second live integration for hotel content, rates, availability and prebook verification. This supersedes C3's "one live lookup", §3.5's table set (a hotel-search cache is added), §3.10's destination search (Nuitee `/data/places` becomes the source of the `placeId`), §3.12's input/output schemas, §3.15's secret list, and §7.2's "hotel names will be invented". The hotel is one per trip, selected by the traveller; the model no longer generates hotels or hotel prices. Booking and payment remain out (PRD Q22). §3.19 is the new integration section. Every endpoint below was exercised against the supplied sandbox key on 1 Dec 2026 (§9).
+
+> **Amendment, 2 Dec 2026 (daily currency and nightly budget range).** The daily estimate is now generated in the plan's chosen currency, not converted from USD (PRD Q36). The hotel list gains an optional min/max nightly budget over all rooms, saved on the plan, with an in-range filter, a view-only "Show all offers" and one deterministic "Best value in your range" badge (PRD Q37). This supersedes C4's USD daily figure, §3.12's `costUSD`/USD schema and §3.19's ranking-only list. The code change was implemented on 2 Dec: `cost` in the plan currency, `budget_min`/`budget_max`, in-range filtering and the deterministic badge.
+
+> **Amendment, 1 Dec 2026 (currency and download states).** Hotel prices are requested from Nuitee in one of **INR, USD, CAD, AUD, EUR**, chosen on the form and stored on the plan (PRD Q34). No conversion is done; a price returned in another currency is refused. Display uses a currency formatter on screen and ISO codes in generated files (the PDF font cannot render ₹). Both download buttons are neutral until clicked (Q35); the component state is client-only. §3.19, §3.12 and §9 are updated; the currency column is in §3.5.
+
+> **Amendment, 1 Dec 2026 (photos and dual download).** Two additive capabilities: (1) a photo gallery per hotel and per selected room, with an in-page viewer; (2) the plan downloads as either Excel or PDF. PDF is generated server-side with **`pdf-lib`**, a pure-JS library, in the same route pattern as the Excel export; no headless browser is involved. Photos are displayed from Nuitee's public URLs and are never rehosted; the PDF embeds exactly one hotel image, fetched server-side, with a labelled placeholder on failure. §3.11 becomes "documents", §3.20 is the new gallery section, and §9 records the photo-detail test. PRD Q27–Q33.
 
 > **The weather collision is resolved by the revised Q7.** The free weather source forecasts **16 days**; the PRD allows trips starting up to **two years** out. Under the revised Q7 the app no longer refuses those trips: it generates the plan and marks the days without live weather as unavailable. §7.1 describes the behaviour and the three rules that keep the gap honest. **No paid weather plan is needed for the PRD as written.**
 
@@ -14,7 +22,7 @@ This document answers one question: **what do we build it with, and why that?** 
 
 ## 0. The scale, in one line
 
-100 users, roughly 3 plans each, is **~300 generations a month** — a few thousand weather calls, a few hundred file downloads, and a database that holds one small table. Every hard limit on the free tiers is one to three orders of magnitude away from that number. **Nothing about 100 users forces a paid plan.** What forces a paid plan is a licence term, a retention limit, or a feature the free tier does not cover — and §5 names each one.
+100 users, roughly 3 plans each, is **~300 generations a month** — a few thousand weather calls, **a few hundred hotel searches and prebooks** (each search is one rates call plus content merges), and a few hundred file downloads. Every hard limit on the free tiers is one to three orders of magnitude away from that number. **Nothing about 100 users forces a paid plan.** What forces a paid plan is a licence term, a retention limit, or a feature the free tier does not cover — and §5 names each one.
 
 The stack that follows is therefore chosen for the cheapest thing that works, not for headroom.
 
@@ -25,13 +33,15 @@ The stack that follows is therefore chosen for the cheapest thing that works, no
 | # | Constraint (from the PRD) | What it rules out |
 |---|---|---|
 | C1 | **100 users**, not "web scale" | Queues, Redis, read replicas, a worker fleet, Kubernetes, CDN tuning, multi-region |
-| C2 | **One screen. No accounts. Nothing stored** (Q1, Q4) | Authentication, user tables, sessions, file storage, a saved-plans table |
-| C3 | **One live lookup: weather** (Q2) | A second integration, an API gateway, an aggregation layer |
-| C4 | **Structured plan**: per day, hotel name/area/band, meals, travel time, one USD figure, prose (Q5, Q8) | A free-text prompt with no schema — the output must be machine-checked |
-| C5 | **≤ 1 month, one destination** (Q5, Q6, Q9) | Streaming, background jobs, pagination, chunked generation |
+| C2 | **One screen. No accounts. Plans stored anonymously** (Q1, Q4 as amended) | Authentication, user tables, sessions, file storage; the plans list is anonymous |
+| C3 | **Two live integrations: weather and hotels** (Q2 as amended) | A third live source (flights, routing, events); an aggregation layer beyond these two |
+| C4 | **Structured plan**: per day, meals, travel time, one non-hotel figure in the plan currency, prose; one selected hotel per trip (Q5, Q8b, Q20, Q36) | A free-text prompt with no schema — the output must be machine-checked |
+| C5 | **≤ 1 month, one destination** (Q5, Q6, Q9) | Streaming, background jobs, chunked generation |
 | C6 | **Download as an Excel file** (Q4) | Object storage — the file is built in memory and returned |
 | C7 | **One Supabase project only** (your brief) | A dev project, a staging project, branching |
 | C8 | **Free tier until proven otherwise** | Anything whose free tier is a 14-day trial |
+| C9 | **Hotel facts must be live** (Q20, Q21, Q22) | Model-generated hotel names, prices, availability or ratings; cached prices shown as current |
+| C10 | **No booking, payment or guest data** (Q22) | Payment SDKs, guest-detail forms, booking endpoints, storing personal data |
 
 ---
 
@@ -40,21 +50,31 @@ The stack that follows is therefore chosen for the cheapest thing that works, no
 ```mermaid
 flowchart LR
   B[Browser<br/>one screen] -->|GET /api/locations?q=| N[Next.js on Vercel]
-  B -->|POST /api/itinerary| N
-  B -->|POST /api/export| N
+  B -->|POST itinerary server action| N
+  B -->|POST /api/hotels/search| N
+  B -->|GET /api/hotels/photos| N
+  B -->|POST verifyHotel server action| N
+  B -->|GET /api/export/:id?format=xlsx| N
+  B -->|GET /api/export/:id?format=pdf| N
   N -->|cache + rate limit| S[(Supabase<br/>Postgres)]
+  N -->|places + rates + details + prebook| H[Nuitee Connect]
+  H -->|public photo URLs| B
   N -->|geocode + weather| W[Open-Meteo]
   N -->|one structured call| M[Model provider]
-  N -->|.xlsx bytes| B
+  N -->|.xlsx / .pdf bytes| B
 ```
 
-Three endpoints, no database reads from the browser, no server state:
+Routes, all server-side, no key in the browser:
 
-1. `GET /api/locations?q=` — type-ahead. Geocodes the query, caches the result, returns up to 8 places with name, region, country, coordinates and timezone.
-2. `POST /api/itinerary` — validates the form, fetches weather for the days inside the forecast window, builds the prompt, calls the model once, validates the JSON against a schema, runs the label check, returns the plan. Days outside the window come back as `null` and are labelled, not dropped (Q7).
-3. `POST /api/export` — takes the plan JSON the browser already holds, validates it again, and returns an `.xlsx` file. No second model call, nothing stored.
+1. `GET /api/locations?q=` — type-ahead. Calls Nuitee `/data/places?textQuery=` (and `type=locality` where it succeeds), caches the results, returns up to 8 places with `placeId`, display name and address. On selection the server geocodes name + address with Open-Meteo to get coordinates and timezone for weather (A26).
+2. **Itinerary action** (server action, currently `createPlan`) — validates the form, fetches weather for the days inside the forecast window, builds the prompt from the structured preferences, calls the model once, validates the JSON against a schema, runs the label check, saves the plan. Days outside the window come back as `null` and are labelled (Q7). **No hotel is requested from the model.**
+3. `POST /api/hotels/search` — takes `placeId`, check-in/check-out, occupancy array (from the displayed summary), nationality and purpose; calls Nuitee `/hotels/rates` (`placeId`, `maxRatesPerHotel=1`, `roomMapping=true`, `limit≈20`), then merges content from `/data/hotels?hotelIds=…` because the sandbox rates response carries no name/photo/rating; ranks and returns up to 10 offers.
+4. `GET /api/hotels/photos?hotelId=…` — calls Nuitee `/data/hotel?hotelId=…` once per gallery, returns up to 12 `hotelImages` and room photo sets keyed by room ID, so the UI can attach up to 4 photos to the selected offer's `mappedRoomId`. Cached 5 minutes. No image bytes pass through this route; it returns Nuitee URLs only.
+5. **`verifyHotel` server action** — takes a plan id and one offer, calls Nuitee `/rates/prebook`, stores the verified snapshot on the plan, and returns the confirmed price. It never calls `/rates/book`; no guest data is collected (C10).
+6. `GET /api/export/:id?format=xlsx` — loads the saved plan, validates it, and returns a text-only `.xlsx` file. No model call, no hotel call.
+7. `GET /api/export/:id?format=pdf` — loads the same plan, fetches the selected hotel's main photo once, lays out an A4 portrait document with `pdf-lib`, and returns `.pdf` bytes. A failed image fetch produces a labelled placeholder, never a failed download.
 
-Why three and not one: the type-ahead fires on every keystroke and must be cheap; the itinerary is the expensive, slow call; the export must be deterministic and must not re-generate (Q13 says regenerating replaces the plan, so exporting must never become a hidden regeneration).
+Why these boundaries: the type-ahead fires on every keystroke and must be cheap; the itinerary is the slow, expensive call; hotel search is a separate, retryable, user-initiated action whose failure must not destroy the plan; the photo route returns links rather than proxying megabytes through Vercel; prebook is a one-off confirmation per selected offer; both exports must be deterministic and must not re-generate (Q13).
 
 ---
 
@@ -102,22 +122,24 @@ Each entry is: **choice → the constraint that forced it → what I rejected an
 - **Limits set in code:** `export const maxDuration = 300` on the itinerary route; a 5 s timeout on weather, 120 s on the model. A weather failure is **not** an error path — it returns null weather and the plan continues (Q7). Only a model failure or an unparseable plan yields the generic message.
 - **MVP → production:** no change.
 
-### 3.5 Database — Supabase Postgres, one project, server-only access
+### 3.5 Database — Supabase Postgres, one project
 
-- **Forced by:** C7 (one project), and three things that genuinely need to survive between requests: a geocoding cache, the rate-limit counters, and a minimal error log. The app does **not** need a plans table (Q4).
-- **What is in it — three tables and nothing else:**
-  - `places` — cached geocoding results: name, region, country, lat, lon, timezone. Makes the type-ahead instant after first search and keeps the weather call to one.
-  - `rate_limit` — hashed IP, window start, count. The only abuse control (see 3.14).
-  - `gen_error` — timestamp, error class, stage (`weather` / `model` / `schema` / `labels`). **No location, no dates, no preference, no plan.** This exists because Q7 shows the traveler a generic message when generation fails; without it, nobody can ever tell why. Weather gaps are logged here as a **warning**, not an error: a rise in them is the signal that the forecast window is being hit.
-- **Access:** service-role key from the route handlers only. **No Supabase client in the browser, so the publishable key is never shipped at all.** RLS is enabled on all three tables with no policies: even a leaked anon key reads nothing.
+- **Forced by:** C7 (one project) and D21 (plans are stored so they survive a refresh). Beyond that, only three things need to survive between requests: a place cache, rate-limit counters, and a minimal error log.
+- **What is in it — one live table plus the caches still planned:**
+  - `plans` — **live** (16 rows after the 1 Dec build, including member-created plans): id, created_at, place, country, lat, lon, timezone, start_date, end_date, preference, source, plan, place_id, adults, children_ages, rooms, purpose, preferences (jsonb), nationality, **currency** (USD/INR/CAD/AUD/EUR), hotel (jsonb). Phase G added nullable `budget_min` and `budget_max` (per night, all rooms, plan currency) and migrated the plan JSON key `costUSD` to `cost`; both are live. RLS on, four anon policies plus grants (D21). The 1 Dec migration was applied; existing rows took safe defaults and kept their legacy `preference` text. `hotel` stores the chosen offer snapshot including supplier IDs, which are never rendered in the app or the downloads.
+  - `place_cache` (planned) — `placeId`, display name, formatted address, resolved lat/lon/timezone. Makes the type-ahead instant and separates the Nuitee `placeId` from the weather coordinates (A26).
+  - `rate_limit` (planned) — hashed IP, window start, count; now also counts hotel searches (see 3.14).
+  - `gen_error` (planned) — timestamp, error class, stage (`weather` / `model` / `schema` / `labels` / `hotels` / `prebook`). **No offer ID, no place, no dates, no party, no plan.** A hotel outage is logged as a **warning**, not an error, because it does not stop the itinerary.
+- **Access:** the browser reads and writes `plans` with the publishable key (D21). Everything else — caches, counters, errors — is server-only via the service role, and RLS is on with no policies for those tables. The Nuitee key is **never** in the browser.
 - **Rejected:**
-  - **No database at all, JSON file in the repo** — cheapest, and genuinely enough for the 100-user scale. Rejected only because the destination list and the rate limit are better off changeable without a redeploy, and because your brief specifies one Supabase project. If you would rather drop the database entirely, this is the one layer that can go without touching the screen.
+  - **No database at all** — already reversed by D21; plans must survive refresh.
+  - **Storing live offers** — a stale price is a false price (C9); only the chosen snapshot is stored.
   - **SQLite on a volume** — serverless has no persistent local disk.
   - **Firebase / a document store** — wrong shape for a cache and counters, and a second vendor.
   - **Neon / Turso** — second vendor for no gain.
   - **A second Supabase project for dev** — forbidden by your brief, and it would waste the two-project allowance.
-- **Dev vs prod on one project:** `supabase start` runs the whole stack locally in Docker; the only hosted project is production; migrations live in `supabase/migrations` and are applied to it with `supabase db push`. Dev data never touches the hosted project. The two-project allowance stays unused.
-- **MVP → production:** no schema change. Plan upgrade removes the pause (§5).
+- **Dev vs prod on one project:** `supabase start` runs the stack locally in Docker; the single hosted project is production; migrations are the only bridge. The two-project allowance stays unused.
+- **MVP → production:** no schema change beyond the additive 1 Dec migration. A plan upgrade removes the pause (§5).
 
 ### 3.6 Authentication — none, and that is the design
 
@@ -144,12 +166,15 @@ Each entry is: **choice → the constraint that forced it → what I rejected an
   - **A self-hosted model** — a GPU, a queue and an ops burden for 300 calls.
   - **One call per day of the trip** — 31 calls, 31 chances to disagree with each other, and a coherent plan is one document. One call, whole plan.
 - **Hard guarantees in code:** JSON-schema response, temperature low, `max_tokens` sized to the trip, and a **schema validation that rejects a malformed plan rather than repairing it**.
+- **No hotels in the prompt's output (1 Dec):** the model receives the destination, dates, weather, purpose, interests and pace, and is told it has no hotel data: it must not name, price, rate or claim availability for any hotel. The output schema has **no hotel field at all**; the chosen hotel is added to the plan by the app from Nuitee (Q20).
+- **Structured preference in (Q18):** the prompt receives `{ interests: string[], pace: "relaxed"|"balanced"|"packed", purpose: "leisure"|"work", currency }`, not free text. A 400-character preference field no longer exists.
 - **Per-day volume (A19):** the number of items a day carries is copied from the supplied sample itinerary and pinned in the prompt, not left to the model to choose.
+- **Daily currency (Q36):** the prompt names the ISO currency and asks for `cost` in it. No FX conversion exists in code. The output is stored as `cost` plus the plan's `currency`; the label renders symbol + ISO on screen and ISO in files.
 - **MVP → production:** model swap = one env var. Prompt re-tuning = a re-test, not a rewrite.
 
 ### 3.9 Weather — Open-Meteo
 
-- **Forced by:** C3 (one live lookup), C8 (free), and the need for daily max/min, a weather code and precipitation probability for arbitrary coordinates.
+- **Forced by:** C3 (live weather alongside live hotels), C8 (free), and the need for daily max/min, a weather code and precipitation probability for arbitrary coordinates.
 - **Choice:** Open-Meteo's forecast endpoint (`/v1/forecast`, `forecast_days` up to **16**, verified).
 - **Rejected:**
   - **OpenWeatherMap free** — 1,000 calls/day is enough at this scale, but it needs a key, a signup and a card on file later; Open-Meteo needs none for evaluation.
@@ -159,61 +184,71 @@ Each entry is: **choice → the constraint that forced it → what I rejected an
 - **Days beyond the window:** request only the days the forecast covers, return the rest as `null`, and let the plan continue with a labelled gap (§7.1). This is why the free 16-day forecast is sufficient for the PRD's two-year date window.
 - **MVP → production:** if monetised, a paid plan and `customer-api.open-meteo.com` + key = config. The only reason to buy a weather plan later is wanting **typical conditions** for far-future dates — a feature, not a fix.
 
-### 3.10 Location type-ahead — geocoding search, cached
+### 3.10 Location type-ahead — Nuitee places, with a weather geocode (amended 1 Dec)
 
-- **Forced by:** Q3b (a list with type-ahead, selection only — no free text), and the weather call, which needs coordinates and a timezone.
-- **Choice:** Open-Meteo's geocoding endpoint behind our own `/api/locations`, results cached in `places`. The user still selects from a dropdown; nothing is typed as free text into the plan.
+- **Forced by:** Q3b (a list with type-ahead, selection only — no free text), Q20 (hotel search needs a Nuitee `placeId`), and the weather call, which needs coordinates and a timezone.
+- **Choice:** Nuitee `GET /data/places?textQuery=…&type=locality` behind our own `/api/locations`, cached in `place_cache`. Te user selects a place; the server then resolves coordinates and timezone for weather by geocoding `displayName + formattedAddress` with Open-Meteo (A26). The selected Nuitee `placeId` is what the hotel search uses. Nothing is typed as free text into the plan.
+- **Fallback:** if Nuitee places fails, the existing Open-Meteo geocoder still feeds the dropdown; the hotel search then uses `cityName + countryCode` instead of `placeId`, and says so if it also fails.
 - **Rejected:**
-  - **A hand-curated destination list** — the PRD lists it as a dependency on you (§8); geocoding removes that dependency and covers every city. This is a **PRD amendment**: §8's "the location list" dependency disappears, and D7's "type-ahead list" is satisfied by search results.
+  - **Open-Meteo geocoding as the primary source** — no `placeId`, so the required hotel flow could not run (the member's Step 1).
+  - **A hand-curated destination list** — unnecessary; both sources are searchable.
   - **Google Places / Mapbox** — a card, a key, a bill, for the same dropdown.
   - **Browser geolocation** — a different feature.
-- **Guardrails:** minimum 2 characters, 250 ms debounce, max 8 results, city/town/village results only, the chosen place's timezone persisted with it.
-- **MVP → production:** no change.
+- **Guardrails:** minimum 2 characters, 250 ms debounce, max 8 results, locality results only (verified `type=locality` works; `type=CITY` returns 500), the chosen place's coordinates and timezone cached with it.
+- **MVP → production:** no change; the Nuitee key swap is config.
 
-### 3.11 Spreadsheet output — `exceljs` (.xlsx)
+### 3.11 Documents — `exceljs` for Excel, `pdf-lib` for PDF (amended 1 Dec)
 
-- **Forced by:** Q4 and the client's word for it ("an Excel file"), plus metric 6: **the labels must survive the file**, so the file needs a second sheet for the disclaimers and attribution — something a CSV cannot carry cleanly.
-- **Rejected:**
-  - **CSV** — no sheet for labels, breaks on commas in prose, and does not match what was asked. Kept as a 20-line fallback if the library ever breaks.
-  - **SheetJS (community)** — capable, but its npm distribution lagged its own CDN release; `exceljs` is MIT and on npm, which is one less supply-chain worry.
-  - **A PDF** — the traveler asked for a spreadsheet.
-- **Shape:** sheet 1 `Itinerary` (Day, Date, Hotel, Area, Band, Meals, Travel time, Est. cost per person/day USD (accommodation included), Sightseeing, Weather); sheet 2 `Notes` (suggestions are not verified, costs are estimates, nothing is booked, weather attribution).
-- **MVP → production:** no change.
+- **Forced by:** Q4 and the client's word for it ("an Excel file"), Q29–Q32 (the traveller chooses Excel or PDF), and metric 6: **the labels must survive both files**, so both need a notes/labels surface.
+- **Excel — `exceljs`:**
+  - **Shape:** sheet 1 `Itinerary` — Day, Date, Meals, Travel time, Est. non-hotel spend per person/day USD, Sightseeing, Weather; the trip's hotel appears once at the top with name, address, stars, rating, room summary, stay total, per-night average and verified time. Sheet 2 `Notes` — suggestions are not verified, daily spend excludes the hotel, hotel prices are live Nuitee values, sandbox note when applicable, nothing is booked, weather attribution. **Text only, no embedded photo** (Q31).
+  - **Rejected:** CSV (no notes sheet, breaks on commas); SheetJS (npm release lag); embedding the hotel photo (larger file, no reader benefit — Q31).
+- **PDF — `pdf-lib`:**
+  - **Why this library:** pure JavaScript, no native binaries, no headless Chrome, no filesystem dependency; works in a Vercel Node route, builds bytes in memory, and can embed JPEG/PNG. `pdfkit` was the alternative but its stream/font plumbing is heavier; `@react-pdf/renderer` pulls a React renderer for one document and adds React 19 compatibility risk; a headless-browser print pipeline would not fit Hobby's runtime.
+  - **Shape:** A4 portrait (595×842 pt), brand colours on the cover and section headers, the trip summary, the selected hotel block with **one embedded main photo**, then each day's meals, travel time, non-hotel estimate, sightseeing and weather (including the gap sentence). Multi-page with a repeated footer: estimate/live-price labels, "nothing is booked", sandbox note when applicable, photo credit and page number. **No offer ID or booking link** (Q32).
+  - **Image rule:** fetch the selected hotel's `main_photo` server-side once, with a 5 s timeout; on failure, draw a labelled "Hotel photo unavailable" box and continue. A PDF never fails because an image failed (Q30). Cap the image's pixel dimensions when embedding so file size stays in the low-MB range.
+  - **Typography:** PDF-standard Helvetica by default. A brand font file is only used if supplied and licensed (A32); standard fonts avoid bundling a font in the function.
+  - **Rejected:** client-side jsPDF (ships layout and images to the browser, and repeats data handling); serverless headless Chrome (runtime and cold-start cost); HTML-to-PDF services (a third vendor for one file).
+- **Shared:** both routes validate the posted plan with the same Zod schema, build the same labelled rows from one shared formatter, and are deterministic — no model or hotel call. The PDF is a snapshot; re-downloading after a new search can differ, and the file carries the verified time (A30).
+- **MVP → production:** no change. Font embedding and richer branding are a later, additive step.
 
 ### 3.12 Validation at both edges — Zod
 
-- **Forced by:** C4 and the PRD's own metrics: 16 bad submissions refused (metric 4), 100 % of costs labelled (metric 8), no numeric hotel prices (metric 9). None of those can be proven by eye.
-- **Two schemas, one source of truth:**
-  - **Input:** location id + place, start, end, optional preference — with Q9's bounds encoded.
-  - **Output:** the plan, with `hotel.band ∈ {budget, mid, premium}`, `costUSD` a positive number per person per day **with accommodation included and the label saying so** (A21), dates exactly covering the range, and **no numeric price field anywhere**.
-- **The label check:** because Q11 lets the model choose the wording, a deterministic post-check runs after the schema check — it looks for the required label tokens ("estimate", "suggestion", a booking disclaimer, **and "weather information is not available" whenever any day has a null weather value**). If a token is missing, the app **prepends a fixed label written in code** rather than failing the user. This is how "assistant chooses the wording" and "100 % of costs are labelled" can both be true; §7.3 says why the alternative fails. The weather token is what makes Q7's gap visible rather than merely absent.
+- **Forced by:** C4, C9 and the PRD's metrics: 16 bad submissions refused (metric 4), 100 % of costs labelled (metric 8), occupancy fidelity (metric 13), no transaction (metric 15). None can be proven by eye.
+- **Three schemas, one source of truth:**
+  - **Input v2:** place (`placeId`, name, country, lat, lon, timezone), start, end, adults (1–9), `childrenAges` (0–8 entries, each 0–17), rooms (1–5), purpose (`leisure|work`), interests (subset of the eight), pace (`relaxed|balanced|packed`), nationality (ISO-2), currency (`USD|INR|CAD|AUD|EUR`), optional `budgetMin`/`budgetMax` (per night, all rooms, plan currency). Cross-field rules: total guests 1–9, rooms ≤ adults (every room needs an adult), no child age missing, `0 ≤ min ≤ max` and `max > 0` when supplied. Q9's date bounds stay encoded.
+  - **Plan output:** summary and days only. **No `hotel` field.** Each day has meals, travel time, `cost` (positive, per person, **excluding hotel**, in the plan currency — Q25/Q36), sightseeing, nullable weather. Dates must exactly cover the range.
+  - **Hotel offer:** `hotelId`, name, address, stars, rating, photo, `offerId` (opaque), total, per-night average, nights, `currency` (the five-value enum), taxes array, `searchedAt`, and optionally `prebookId`/`verifiedAt` after Prebook. An offer with no total in the requested currency is rejected, not converted. A prebook returning a different currency is refused.
+  - **Photo response:** an https URL on a public supplier host (Nuitee CDN or hotel-brand host; private/local hosts and HTTP are refused), non-empty alt text (supplier caption or fallback), a room ID when it is a room photo, and hard caps of 12 hotel / 4 room. Anything failing the URL check is dropped, never rendered.
+- **The label check:** because Q11 lets the model choose the wording, a deterministic post-check runs after the schema check — it looks for the required label tokens ("estimate", "suggestion", a booking disclaimer, **and "weather information is not available" whenever any day has a null weather value**). If a token is missing, the app **prepends a fixed label written in code** rather than failing the user. The hotel block carries fixed code-written labels: "Live price from Nuitee", the search time, "Sandbox rates — not bookable" while the sandbox key is in use, and "Price verified" only after Prebook (§7.3).
 - **Rejected:** trusting the prompt alone; repairing malformed JSON with regex; a separate validation library (Zod is already the natural fit and shares types with the client).
 - **MVP → production:** no change.
 
 ### 3.13 Dates and timezone — `date-fns` + `Intl`, server re-checks everything
 
-- **Forced by:** Q9 as confirmed — past dates refused, a single-day range allowed, no more than one calendar month from the start, end no later than 31 December of the year after next (A15, A17, A18) — plus A20 (the traveler's local date decides "today") and DST across a month-long range.
+- **Forced by:** Q9 as confirmed — past dates refused, a single-day range allowed, no more than one calendar month from the start, end no later than 31 December of the year after next (A15, A17, A18) — plus A20 (the traveler's local date decides "today"), DST across a month-long range, and Q26 (hotel checkout is the day after the end date; a single-day trip is one night).
 - **Choice:** compute bounds on the client for the picker, **re-validate on the server** (never trust the client), and use the place's IANA timezone from geocoding for weather day boundaries.
-- **Rejected:** a database-side date library; storing timestamps (there is nothing to store); `Temporal` — correct, but not worth betting the date rules on its runtime support when `date-fns` is boring and already works.
+- **Rejected:** a database-side date library; storing timestamps instead of the stored `date` columns; `Temporal` — correct, but not worth betting the date rules on its runtime support when `date-fns` is boring and already works.
 - **MVP → production:** no change.
 
-### 3.14 Rate limiting and abuse — a Postgres counter, plus a model spend cap
+### 3.14 Rate limiting and abuse — a Postgres counter, plus provider spend caps
 
-- **Forced by:** C2 (no login means the endpoint is public) and the fact that every request spends model money. 100 real users does not mean 100 callers.
-- **Choice:** one row per hashed IP per window (hour and day), upserted through a small Postgres function; proposed limits **10 generations/hour, 40/day per IP**, plus a **global daily cap** that protects the monthly model budget.
+- **Forced by:** C2 (no login means the endpoints are public) and the fact that every request spends model money and every hotel search spends Nuitee money. 100 real users does not mean 100 callers.
+- **Choice:** one row per hashed IP per window (hour and day), upserted through a small Postgres function; proposed limits **10 generations/hour, 40/day per IP**, **20 hotel searches/hour, 60/day**, and a **global daily cap** that protects the monthly model and Nuitee budget. A search in flight disables its button; an identical search inside 5 minutes hits the offer cache and costs nothing.
 - **Rejected:**
   - **Upstash / Redis** — a fourth vendor to serve 100 users.
   - **Vercel WAF rate limiting** — a firewall is included on Hobby but its rule budget is not the tool for per-user quotas, and it is not where the money is spent.
   - **In-memory counters** — reset on every cold start; worse than nothing because it looks like protection.
-- **Also set:** a **hard spend limit in the model provider's dashboard**. That, not the app, is the real ceiling on abuse.
+- **Also set:** a **hard spend limit** in the model provider's dashboard and a call/credit limit with Nuitee. Those, not the app, are the real ceilings on abuse.
 - **MVP → production:** no change until abuse is real; then the counter moves to a managed limiter without touching the screen.
 
 ### 3.15 Secrets — environment variables only, and almost none exist
 
 - **Forced by:** the operating rule that keys never reach the browser.
-- **The complete set:** `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `MODEL_API_KEY`, `MODEL_ID`, `MODEL_BASE_URL`, `RATE_LIMIT_SALT`, and (only if monetised) `WEATHER_API_KEY`. **No `NEXT_PUBLIC_*` secret exists, because the browser talks to no third party.**
+- **The complete set:** `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (public by design — D21), `MODEL_API_KEY`, `MODEL_ID`, `MODEL_BASE_URL`, **`HOTEL_API_KEY`**, **`HOTEL_API_BASE_URL`** (default `https://api.liteapi.travel/v3.0`), and, when the planned guardrail lands, `SUPABASE_SERVICE_ROLE_KEY` and `RATE_LIMIT_SALT`. `WEATHER_API_KEY` only if Open-Meteo is monetised.
+- **Server-only:** `HOTEL_API_KEY` is read by route handlers and never prefixed `NEXT_PUBLIC_`; the browser calls our routes, not Nuitee.
 - **Rejected:** any key in client code, any key in a commit, any key in a URL.
-- **MVP → production:** values change, names do not.
+- **MVP → production:** values change, names do not; sandbox→live is one value.
 
 ### 3.16 Observability — Vercel logs and one error table
 
@@ -227,8 +262,10 @@ Each entry is: **choice → the constraint that forced it → what I rejected an
 ### 3.17 Testing — `node --test` for units, `@playwright/test` for the one flow
 
 - **Forced by:** the PRD's metrics are testable assertions (16 bad submissions, 20-trip audits, 100 % labelling, the labelled weather gap, the generic message on generation failure), and the operating rules require a test that would fail if the feature were wrong.
-- **What gets a unit test:** date bounds, the two Zod schemas, the label post-check, the band/cost mapping, the xlsx row builder.
-- **What gets an end-to-end test:** one real trip at 375 px and 1440 px, the bad-submission set from metric 4, the export round trip, a forced weather failure producing a **labelled plan** (not the generic message), and a forced generation failure showing the exact generic string.
+- **What gets a unit test:** date bounds (incl. checkout = end + 1), the three Zod schemas, the occupancy splitter (adults/children/rooms and the 5-room/9-guest limits), the offer ranking, the per-night average, the photo URL policy and caps, the caption fallback, the label post-check, the xlsx row builder, and the PDF page/label builder (parse the produced bytes and assert page count, key strings and the photo placeholder).
+- **What gets an end-to-end test:** one real trip at 375 px and 1440 px, the bad-submission set from metric 4 (incl. missing child age, 6 rooms, 10 guests), the hotel list rendering from a recorded sandbox response, selecting an offer and verifying a price from a mocked prebook, a forced rates outage producing a labelled "hotels unavailable" state while the plan still renders, a forced prebook price change showing the new price, the photo gallery and dialog (open, next/prev, Esc, focus return, alt text, 44 px controls at 375 px), both downloads producing openable files with every label, a forced weather failure producing a **labelled plan**, and a forced generation failure showing the exact generic string.
+- **One live smoke test, not part of `npm test`:** `node scripts/hotel-smoke.mjs` hits the sandbox places → hotels → rates → details → prebook path and prints counts, prices and photo counts. It is manual because it spends vendor calls and depends on inventory for a date; its output goes into `WORKLOG.md`.
+- **No booking test exists, deliberately** — there is no booking code (C10).
 - **Why not Vitest:** the repo's `test` script already points the built-in runner at a TypeScript file (`node --test lib/board.test.ts`), so the zero-dependency runner is the natural fit; `@playwright/test` is added because `playwright-core` alone ships no test runner.
 - **Rejected:** a component-testing setup for a page with no components worth isolating; manual QA as the primary evidence.
 - **MVP → production:** no change.
@@ -237,6 +274,52 @@ Each entry is: **choice → the constraint that forced it → what I rejected an
 
 - **Forced by:** nothing. The PRD's success metrics are manual audits on 20 trips and 5 test users, not traffic counts.
 - **Rejected for now:** an analytics SDK and a consent banner on a page with no accounts. Add Vercel Web Analytics (50 k events, free) if you want to see landing-page traffic; it is one line.
+
+### 3.19 Hotels — Nuitee Connect (LiteAPI v3.0), added 1 Dec 2026
+
+- **Forced by:** C3 (hotels are live), C9 (no invented hotel facts), C10 (no booking), PRD Q16–Q26.
+- **Choice:** Nuitee Connect's LiteAPI v3.0, base `https://api.liteapi.travel/v3.0`, auth header `X-API-Key`. `connect.nuitee.com` is the dashboard, not the API host (verified: it 307s to `/login`). The key lives in `HOTEL_API_KEY`, server-side only.
+- **The four steps, exactly as the member specified, with what the sandbox actually returned on 1 Dec 2026:**
+  1. **Find destination** — `GET /data/places?textQuery=<q>`. Requires `textQuery`; `type=CITY` returns 500, `type=locality` returns 200. The response has `placeId`, `displayName`, `formattedAddress`, `types` — **no coordinates**.
+  2. **Find hotels** — `GET /data/hotels?placeId=<id>&limit=…`. Returns id, name, stars, rating, address, latitude/longitude, `main_photo`, description. Also accepts comma-separated `hotelIds` for the merge in step 3.
+  3. **Rates** — `POST /hotels/rates` with `checkin`, `checkout`, `currency` (the plan's chosen currency), `guestNationality`, `occupancies`, and either `placeId` or `hotelIds`; `maxRatesPerHotel: 1`, `roomMapping: true`, `limit` for a listing. Sandbox returned 5 hotels and multiple room types; the same search in INR, CAD, AUD and EUR returned totals in each requested currency. **The response contains only `hotelId` and `roomTypes` even with `includeHotelData: true`** (verified both by placeId and by hotelIds), so the server always merges content from step 2. An offer's ID is `roomTypes[].offerId`.
+  4. **Prebook** — `POST /rates/prebook` with `{ "offerId": … }`. Sandbox returned 200 with `prebookId`, final `price`, `currency`, `priceDifferencePercent`, `cancellationPolicies`, `paymentTypes`. No guest data is sent; **nothing is booked**. Prebook is the only price treated as final (A27). The route refuses a prebook currency different from the plan's currency.
+  5. **Photos (added 1 Dec)** — `GET /data/hotel?hotelId=…` returns 200 with `hotelImages` (57 for the tested hotel, each with `url`, `urlHd`, `caption`, `order`, `defaultImage`) and `rooms` (7, each with `id`, `roomName`, `photos[]` with `url`, `imageDescription`, `mainPhoto`). A rate object carries `mappedRoomId` (e.g. `620438`), which matched the room `id` exactly, so the selected offer's room photos are those of that room. The app fetches details only when a gallery opens, caps at 12 hotel photos and 4 room photos, caches 5 minutes, and returns Nuitee URLs to the browser rather than proxying bytes. Image URLs tested: `200`, `image/jpeg`, 0.3–0.5 MB.
+- **Occupancy mapping (Q16, Q17):** `occupancies` is an array with one object per room: `{ adults: n, children: [ages…] }`. The form's displayed summary is the source of truth, and the same array is sent to rates and shown back to the traveller. Auto-split: adults distributed as evenly as possible; children assigned to rooms in order; 1–5 rooms, 1–9 guests, rooms ≤ adults, child ages 0–17 enforced before any call (A25).
+- **Ranking:** sort live offers by purpose (Q19) — leisure: rating desc then price asc, central first; work: rating desc then price asc with quiet/business signals only where the hotel data has them. Never synthesize a rating or a "distance to centre" that Nuitee did not return.
+- **Price (Q21, Q34):** take the `offerRetailRate` total in the currency the request asked for. Show it as the stay total, compute "about X per night" as `total / nights` and label it an average, and render the `taxesAndFees` array as returned. **No conversion**, no invented fee, no range. If the response currency is not supported or not the requested one, show no price and a labelled error rather than converting. The screen formats with the currency symbol and shows the ISO code; Excel and PDF use ISO codes because the standard PDF font has no ₹ glyph.
+- **Budget filter and recommendation (Q37):** offers are filtered by `perNight` against `budgetMin`/`budgetMax` (blank = unbounded). Out-of-range offers are withheld and counted; "Show all offers" is client-only view state. In-range recommendation is deterministic: highest `rating / perNight`; tie higher rating, then lower total; no ratings → cheapest. No in-range offers → nearest above/below, no badge. The badge never auto-selects or prebooks.
+- **Caching:** a short-lived server cache (in-memory per instance, 5 minutes) keyed by `placeId + checkin + checkout + occupancy + nationality + purpose + currency`; the budget range is applied after the cache, so narrowing it never spends another call. it exists to stop double searches from double clicks, never to show a stale price without a timestamp. No offer is written to the database; only the chosen hotel snapshot is stored on the plan (id, name, photo, stars, rating, address, total, per-night, currency, taxes, offer id, prebook id, verified time).
+- **Failure modes, each a labelled state and never the generic failure:**
+  - Places search fails → the type-ahead falls back to the existing Open-Meteo geocoder; hotel search then falls back to `cityName + countryCode` instead of `placeId`.
+  - Rates return no hotels → "No hotels available for these dates. Try changing dates or rooms." The itinerary still generates.
+  - Rates time out (timeout 15 s; docs recommend 6–12 s) → same empty state with "Search timed out — try again."
+  - Prebook fails or the offer expired → the hotel returns to "price not verified", with "Search again to refresh this offer."
+- **Timeouts and function budget:** places 5 s, hotels content 10 s, rates 15 s, prebook 20 s, model 120 s. The route that runs them has `maxDuration = 300`; no single action chains more than one slow call plus one content merge.
+- **Cost control:** hotel search is user-initiated and rate-limited per IP (proposed 20 searches/hour, 60/day). Places calls are quoted at **$0.01 per request** on the docs page; rates/prebook pricing was not read (`UNVERIFIED`). This is the first vendor where repeated clicks cost money per call, so the button is disabled while a search is in flight and repeated identical requests hit the 5-minute cache.
+- **Sandbox vs live (Q24):** the deployed app uses the supplied `sand_` key until a live key is provided. The hotel section carries a visible "Sandbox rates — not bookable" note, and every price is still the real sandbox response, not a mock. Swapping to live is one env var.
+- **Rejected:**
+  - **Model-generated hotel names with live price lookup only** — the name would still be invented and might not exist in Nuitee; Q20 requires the list itself to be live.
+  - **Per-day hotels** — multiple offers, multiple prebooks, multiple check-ins; one hotel per trip is what a traveller books (Q20).
+  - **Booking endpoints** — out of scope (C10, Q22).
+  - **Caching offers in Supabase for hours** — a stale hotel price is worse than no price (C9).
+- **MVP → production:** swap the sandbox key for a live key, remove the sandbox note, and confirm Nuitee commercial terms (PRD §8). Code unchanged.
+
+### 3.20 Photo gallery and viewer (added 1 Dec 2026)
+
+- **Forced by:** PRD Q27, Q28, Q33 and C1 (phone-first). No new vendor and no new dependency.
+- **Data flow:** the hotel list shows Nuitee's `main_photo` with fixed width/height and `loading="lazy"`. Opening "View photos" calls `GET /api/hotels/photos?hotelId=…`; the server calls `/data/hotel` once, validates every URL's host (public HTTPS only; private and local hosts refused), caps to 12 hotel images, and returns room photo groups keyed by room ID. The selected offer's `mappedRoomId` picks its room group (up to 4). The response is cached 5 minutes in-process.
+- **Rendering:** grid of fixed-aspect thumbnails, `width`/`height` set to prevent layout shift, `loading="lazy"`, `decoding="async"`, and an `onError` that swaps a neutral "Photo unavailable" tile instead of a broken-image icon. Captions become `alt`; a missing caption falls back to "Hotel photo" or the room name (Q28).
+- **Viewer:** a client component using the native `<dialog>` element — no portal library. It shows the image, caption, "3 of 12", previous/next buttons, and a close button; supports `Esc`, `ArrowLeft`/`ArrowRight`, focus trap within the dialog and focus restore to the opening thumbnail; locks background scroll; keeps controls at least 44 px at 375 px; uses `urlHd` only when a wide viewport has bandwidth headroom, otherwise the already-cached `url`.
+- **Rejected:**
+  - **A gallery library (lightbox npm package)** — a dependency for a dialog, arrows and focus handling the platform already provides.
+  - **Proxying images through Vercel** — page weight and function cost for no benefit; the browser can fetch the public URLs directly.
+  - **Hotlinking with no host check** — the server refuses non-HTTPS, local and private hosts so a malformed supplier response cannot inject an arbitrary URL.
+  - **Downloading or rehosting photos** — explicitly out of scope (PRD §5).
+  - **Embedding galleries in the PDF** — one photo only, to keep the file printable (Q30).
+- **Failure:** details call fails → the card's main photo remains, the gallery shows "More photos are unavailable right now"; the plan and price are unaffected. Room with no photos → "Room photos unavailable" (Q27).
+- **Performance:** up to 12 images × ~0.5 MB is ~6 MB if every thumbnail is scrolled into view; lazy loading, the 5-minute cache and the per-gallery fetch keep the initial page to one image per card. No image is requested until the traveller opens the gallery.
+- **MVP → production:** no change; a responsive image CDN is a later, additive optimisation.
 
 ---
 
@@ -255,11 +338,13 @@ Each entry is: **choice → the constraint that forced it → what I rejected an
 | Storage | none | none expected | none |
 | Model | one mini-tier model | a different model ID | **config** (+ re-test prompts) |
 | Weather | Open-Meteo free, 16-day forecast; later days labelled unavailable | paid plan + key **if monetised** | **config** |
-| Location search | Open-Meteo geocoding + `places` cache | same | none |
-| Spreadsheet | `exceljs` | same | none |
+| Hotels | Nuitee sandbox key, live rates + prebook; no booking | live Nuitee key + commercial terms | **config** |
+| Location search | Nuitee `/data/places` + Open-Meteo geocode for weather | same | none |
+| Photos | Nuitee public image URLs + native `<dialog>` viewer | same | none |
+| Documents | `exceljs` for Excel, `pdf-lib` for PDF | same | **config** only if a brand font is embedded |
 | Validation | Zod | same | none |
 | Testing | `node --test` + `@playwright/test` | same | none |
-| Rate limiting | Postgres counter | managed limiter | **config** (small module) |
+| Rate limiting | Postgres counter (incl. hotel searches) | managed limiter | **config** (small module) |
 | Observability | Vercel logs + `gen_error` | + Sentry | **additive** |
 | Analytics | none | Vercel Web Analytics | **config** |
 
@@ -267,27 +352,29 @@ Each entry is: **choice → the constraint that forced it → what I rejected an
 
 1. **Adding identity and stored plans** (history, "my trips", sharing, "email me my plan"). This needs a users table, a plans table, retention and deletion rules, RLS policies, a list screen, and a new meaning for the download button. Additive in code, but it changes the shape of the product and the PRD's §5. **This is the rewrite §8 is about.**
 2. **Moving generation off the request path** (background job + polling). Only if a generation ever exceeds 300 s — with one model call for ≤ 31 days it will not, and the fix is a shorter trip cap, not a queue.
-3. **Replacing the location model** (curated destinations instead of geocoded search). Touches the input, the cache schema, the weather mapping and every stored plan.
+3. **Replacing the location model** (curated destinations instead of search). Touches the input, the hotel `placeId`, the weather mapping and every stored plan.
+4. **Adding booking/payment** — guest PII, a payment provider, supplier booking calls, cancellations, refunds, PCI scope, and a legal surface. Deliberately excluded (C10, Q22); this would be a new product, not a feature.
 
-**Things that look scary but are not rewrites:** the plan upgrade, the model provider, the weather key, adding Sentry, adding analytics. Each is a setting.
+**Things that look scary but are not rewrites:** the plan upgrade, the model provider, the weather key, the Nuitee sandbox→live key swap, adding Sentry, adding analytics. Each is a setting.
 
-**Nothing here needs correcting before the first line of code.** The weather horizon, previously the one open product question, is settled by the revised Q7: it becomes a labelled gap, not a refusal (§7.1).
+**Nothing here needs correcting before the first line of code.** The weather horizon and the hotel price source are both settled: weather is a labelled gap (§7.1), hotels are live Nuitee offers (§3.19).
 
 ---
 
 ## 5. Free-tier limits, and the exact one that forces you off
 
-All figures verified on 26 Nov 2026 from the pages in §9.
+All figures were verified on 26 Nov 2026 from the pages in §9; the Nuitee row is from the docs read on 1 Dec 2026.
 
 | Service | The real limit | Distance from 300 generations/month | What would force an exit |
 |---|---|---|---|
 | **Vercel Hobby** | 1 M invocations, 100 GB transfer, 4 CPU-hours, 360 GB-hrs provisioned memory, **300 s max duration**, **1 hour of runtime logs** | Huge. Provisioned memory is the first to move: a 30 s generation on a 1 GB instance is ~0.008 GB-hr, so 360 GB-hrs is roughly **40,000 generations/month** (`UNVERIFIED`: default memory may be 2 GB, which halves it — still ~10× headroom) | Selling access under a free personal tier (Fair Use), or wanting log retention beyond 1 hour |
 | **Supabase Free** | 500 MB DB, 5 GB egress, **pauses after 1 week of inactivity**, 2 projects, 1-day logs, no backups | ~10 MB of data, a few hundred KB of egress | **The inactivity pause.** If nobody uses the app for a week, it goes dark until manually restored. Either a daily keep-alive ping, or Pro at $25/mo |
 | **Open-Meteo free** | **Non-commercial only**, 10,000 calls/day, 300,000/month, **16-day forecast**, attribution required | ~3,000 calls/month, trivial | **The licence**: the day this is monetised. Then a paid plan + key. The 16-day horizon is handled by the labelled gap (Q7), not by a plan upgrade |
+| **Nuitee Connect** | Sandbox key tested 1 Dec; `/data/places` quoted at **$0.01 per request**; rates/prebook pricing and rate limits **not read** (`UNVERIFIED`). Sandbox inventory is test data and not bookable | ~300 searches + ~300 prebooks/month; places calls are cached, so a few hundred billable calls | A live-key contract, call pricing, or terms that forbid showing supplier prices on a public demo. This is the first vendor billed **per call**, so hotel search is rate-limited (§3.19) |
 | **Model provider** | No usable free tier; pay-as-you-go | ~300 calls × a few thousand tokens = **a few dollars/month** (`UNVERIFIED`: depends on model and trip length) | Nothing; it is a line item from day one |
 | **Vercel bandwidth** | 100 GB/month | A page and a file are ~1–2 MB; 100 users is a few GB | Not reachable at this scale |
 
-**The honest conclusion:** the free stack holds 100 users with a wide margin. The first real exit is **not load** — it is the Supabase inactivity pause (a reliability decision) or the Open-Meteo commercial licence (a business decision). Both are a plan/subscription change, not an architecture change.
+**The honest conclusion:** the free stack holds 100 users with a wide margin. The first real exits are **not load** — they are the Supabase inactivity pause (a reliability decision), the Open-Meteo commercial licence (a business decision), and the Nuitee live-key terms (a commercial decision). Each is a plan/subscription change, not an architecture change.
 
 ---
 
@@ -298,8 +385,9 @@ All figures verified on 26 Nov 2026 from the pages in §9.
 | Vercel | $0 | $20/mo |
 | Supabase | $0 | $25/mo |
 | Open-Meteo | $0 | paid plan (price on their page; not quoted here) |
+| Nuitee | $0 on sandbox; places billed per request on live | per the live contract (not quoted here) |
 | Model | ~$2–5/mo (estimate) | same |
-| **Total** | **≈ $2–5/mo** | **≈ $45–50/mo + weather** |
+| **Total** | **≈ $2–5/mo + Nuitee calls** | **≈ $45–50/mo + weather + Nuitee** |
 
 There is no scenario at 100 users where infrastructure is the expensive part.
 
@@ -321,22 +409,27 @@ The PRD allows a start date up to **two years** away (Q9). Open-Meteo forecasts 
 
 **What would reopen it:** wanting *typical conditions* for far-future dates. That needs the Professional plan and a "typical, not a forecast" label; it is a feature addition, not a fix.
 
-### 7.2 Hotel names will be invented
+### 7.2 Hotel names, prices and availability are now live (superseded 1 Dec)
 
-Q8 asks for hotel **names**. The model has no hotel database; some names will be wrong, closed, or non-existent. Nothing in the stack fixes this — it is the price of Q2's "generated knowledge".
-**Mitigation in code:** prompt for well-known, long-established hotels only, show the **area and band** as the load-bearing facts, and put "names are suggestions — verify before booking" in the label check's required tokens. **Do not** let a name appear without its band and area beside it.
+The original risk was that model-generated hotel names would be wrong, closed, or non-existent. Q20 removes the model from the hotel entirely: every hotel comes from Nuitee `/data/hotels`, every price from `/hotels/rates`, and every confirmed price from `/rates/prebook`. The model is told it has no hotel data and must not name, price or rate a hotel.
+
+**Remaining risks, and their controls:**
+- **Stale price.** Offers are cached for at most 5 minutes and every price carries "searched at HH:MM"; Prebook is the only price shown as final.
+- **Sandbox vs real.** Until a live key is set, the page says "Sandbox rates — not bookable" (Q24).
+- **Empty inventory.** No offers is a labelled state, not a failure (A28).
+- **Ranking bias.** Sort is deterministic (purpose, rating, price); the app does not invent a rating, distance or star count.
 
 ### 7.3 "Assistant chooses the wording" vs "100% labelled"
 
 Q11 hands the wording to the model; metric 8 requires every cost and place to carry a label. Those are compatible only if the label is **checked after generation** (§3.12) and **written in code when missing**. If you would rather have fixed warnings with model prose around them, that is a smaller, safer product — and it is a PRD edit, not a stack change.
 
-### 7.4 Regenerate destroys the previous plan
+### 7.4 Regenerate replaces the shown plan, and the previous one stays saved
 
-Q13 says regenerate replaces the plan and Q4 stores nothing. So the browser holds exactly one plan; regenerating loses it, and the export is the only copy. Nothing to build beyond a one-line warning next to the button, but it must be there — metric 10 checks that the old plan is never restorable.
+Q13 says regenerate replaces the plan on screen; the 26 Nov amendment keeps the previous plan in the saved list. The browser holds the selected plan and its chosen hotel snapshot; regenerating loses neither from history. Metric 10 checks that the new plan is the one shown and that the old one is never silently restored as current.
 
-### 7.5 A public endpoint that spends money
+### 7.5 Public endpoints that spend money
 
-No accounts (Q1) plus a model call per request means the endpoint is a wallet. §3.14's counter and the provider's hard spend limit are the two guards. Neither can be skipped.
+No accounts (Q1) plus a model call and up to two Nuitee calls per search means the endpoints are a wallet. §3.14's counter, the per-IP hotel-search limit, the 5-minute offer cache, the disabled-while-searching button, and the providers' hard spend limits are the guards. None can be skipped.
 
 ### 7.6 One Supabase project, two environments
 
@@ -346,26 +439,55 @@ C7 means dev and prod share a project if both are hosted. The stack avoids that 
 
 A 31-day plan with prose is roughly 20–40 KB of JSON — well within one model call, within the 300 s function limit, and within the 2 MB response the browser can comfortably handle. No streaming needed; but the UI must show progress after ~1 s or the wait feels broken.
 
+### 7.8 Sandbox and live hotel data are not the same product
+
+The supplied key starts with `sand_` and returns test inventory. Displaying it to a real traveller as a bookable price would be false. The build therefore: (1) shows a "Sandbox rates — not bookable" note next to the hotel prices while that key is in use; (2) never calls booking; (3) treats the key switch as configuration with no code change. Before any public launch with real prices, the member supplies a live key and the note is removed.
+
+### 7.9 PDF generation is bounded work, not a browser print job
+
+The PDF is text plus one image, built in memory by `pdf-lib`. No headless browser, no queue, no 300 s risk: a month-long plan is a few hundred text lines and a dozen pages. The only network call is one image fetch with a 5 s timeout, and its failure degrades to a placeholder (Q30). The risk that remains is typographic and legal, not technical: the standard PDF font will not match the screen's brand pairing unless a licensed font file is supplied (A32), and embedding a supplier photo depends on Nuitee's image terms (A31). Both are config/content decisions, not architecture changes.
+
+### 7.10 Photos are the supplier's, and the app only displays them
+
+No gallery is stored, cropped or rehosted: the browser loads Nuitee's public URLs, and the server returns a validated URL list. That keeps egress off Vercel and avoids a copyright claim built on copies. What the app cannot control: image availability (a URL can 404 later), missing captions, and supplier photo quality. The fallbacks are explicit tiles and text (Q27, Q33), never a stock substitute that pretends to be the hotel. PDF embeds one photo, so the "copy" is inside a document the traveller requested — the exact permission question is in PRD §8.
+
+### 7.11 A recommendation is a rule, not a claim
+
+"Best value in your range" is computed only from supplier rating and per-night price. It is not a quality endorsement, not personalised, and not a booking. The badge never selects the hotel; selection and Prebook stay explicit. If the range has no match, the app says so and shows nearest offers rather than widening silently (Q37, A35).
+
 ---
 
 ## 8. The decision most expensive to reverse
 
-**Building it stateless: no identity, no stored plans.**
+**The original answer was "stateless: no identity, no stored plans". That has already been reversed (D21, 26 Nov).** Plans are stored anonymously in one `plans` table and the previous plan survives a regenerate. What remains expensive is **identity**, not storage:
 
-Everything else in this document is recoverable in a day or two — a plan upgrade, a model swap, a different weather key, even a new screen. This one is not, because of what it throws away:
+- Every saved plan is anonymous. There is no way for a traveller to claim "my trips", share a plan, or synchronise between devices, because there is no user record to attach it to.
+- Adding identity later means a users table, linking or backfilling anonymous plans, retention and deletion rules, RLS policies, and a history screen. The stored plans themselves survive; the ownership does not.
+- The hotel snapshot adds a second reason to want identity: "the hotel I verified last week" cannot follow a traveller to another device.
 
-- Every plan anyone ever generated is **gone** the moment they close the tab unless they downloaded it. There is no way to recover that data later; it never existed on the server.
-- Every future request the client will make — "show my last trip", "share this with my partner", "compare two plans", "email it to me", "which destinations are popular" — needs identity, a plans table, retention and deletion rules, and a screen that lists plans instead of holding one.
-- The download button stops being the product and becomes a fallback to a system that does not yet exist.
-- The PRD's own §5 ("no stored records") and §3's fear list are built around its absence, so reversing it is a product change, not just code.
+At 100 users, adding identity later is roughly one to two weeks of code, and the anonymous plans can be adopted with a token in the URL if done early. Deciding against it is acceptable; deciding against it **implicitly** is what costs.
 
-At 100 users, adding it later is maybe one to two weeks of work — but the **data can never be backfilled**, and the first six months of usage are lost. If there is any chance the member will want history, the cheap insurance is one `plans` table with an anonymous token in the URL, decided now — not later.
+**Deliberately excluded, and the most expensive to add later: booking and payment.** Not because the code is huge, but because it introduces guest PII, a payment provider, supplier booking calls, cancellations, refunds, PCI scope and a legal surface. Q22 keeps it out until the member asks for a different product.
 
-The runner-up was the 16-day weather promise (§7.1). The revised Q7 turns it from an impossible promise into a labelled gap, so it is no longer a risk to reverse. Nothing else in this document is close.
+The runner-up was the 16-day weather promise (§7.1), now a labelled gap. The hotel-price risk is now controlled by live data and Prebook (§7.2). Nothing else here is close.
 
 ---
 
 ## 9. What I verified, and what I did not
+
+Read on 1 December 2026, and exercised against the supplied sandbox key (`sand_20787090-…`) from this machine:
+
+- **Nuitee docs** — `/reference/get_data-places` (requires `textQuery`; optional `type`; Place IDs) and `/reference/post_hotels-rates` (base `https://api.liteapi.travel/v3.0`, `X-API-Key`; required `checkin`, `checkout`, `currency`, `guestNationality`, `occupancies`; multi-room occupancies; `placeId`/`hotelIds` search; `maxRatesPerHotel`; `roomMapping`; `includeHotelData`; prebook is the final price check).
+- **`connect.nuitee.com`** → `307` to `/login`; it is the dashboard, not the API.
+- **`GET /data/places?textQuery=Paris`** → `200` with multiple `placeId`s; `type=CITY` → `500 5001`; `type=locality` → `200` (used for the type-ahead).
+- **`GET /data/hotels?placeId=…&limit=8`** → `200` with 8 hotels carrying name, stars (3–5), rating (8.1–9.2), address, lat/lon and photo.
+- **`POST /hotels/rates`** with 3 hotel IDs, 2 rooms (2 adults + child age 8; 2 adults), USD, `guestNationality=IN`, 15–17 Jan 2027 → `200`; 2 hotels priced; offer IDs present; stay totals `USD 903.53` and `USD 1518.65`; board `RO`; refundable tags `NRFN`/`RFN`.
+- **`POST /hotels/rates`** by `placeId`, `limit=6`, `includeHotelData=true` → `200`; 5 hotels; response keys only `hotelId`, `roomTypes`, `et` — **no hotel content**, despite `includeHotelData`.
+- **`GET /data/hotels?hotelIds=a,b`** → `200`; 2 hotels with content. This is the merge path.
+- **`POST /rates/prebook`** with one `offerId` → `200`; `prebookId` present; final price `USD 1807.06`; `priceDifferencePercent: 0`; `refundableTag: NRFN`; no guest data sent, nothing booked.
+- **Currency check, 1 Dec** — the same 2-room Paris search in **INR/CAD/AUD/EUR** → `200` with `offerRetailRate` `INR 104,392.89`, `CAD 1,598.86`, `AUD 1,688.11`, `EUR 1,026.46`; an INR prebook → `200`, `price: 104392.89`, `currency: "INR"`, `prebookId` present.
+- **`GET /data/hotel?hotelId=lp1beec`** → `200`; **57** `hotelImages` (url, urlHd, caption, order); **7** `rooms`, each with `id`, `roomName`, and `photos[]`; the cheapest rate's `mappedRoomId` `620438` matched a room whose `roomName` is "Classic Double Room" and which has 4 photos.
+- **Photo URLs** — `https://static.cupid.travel/hotels/528466229.jpg` → `200 image/jpeg 493,837` bytes; `https://static.cupid.travel/rooms-large-pictures/497909693.jpg` → `200 image/jpeg 334,316` bytes.
 
 Read on 26 November 2026:
 
@@ -375,6 +497,8 @@ Read on 26 November 2026:
 - **Vercel pricing** — Hobby: 1 M invocations, 100 GB fast data transfer, 4 CPU-hours, 360 GB-hrs provisioned memory, **1 hour runtime logs**, 50 k Web Analytics events; Pro $20/mo.
 - **Supabase pricing** — Free: 500 MB DB, 5 GB egress, 1 GB storage, 50 k MAU, unlimited API requests, **paused after 1 week of inactivity**, **2 active projects**, 1-day logs, no backups; Pro $25/mo, never paused, 7-day backups.
 
+**Nuitee facts taken on trust from the docs page, not tested:** `$0.01` per places request; the rates/prebook call price (not stated on the pages read); production rate limits; whether the sandbox has all markets; whether `retailRate.total` always includes every tax. The table in §5 marks each.
+
 `UNVERIFIED` (not read on a vendor page, and should be checked at build time):
 
 - Vercel Hobby's Fair Use terms as they apply to a commercial product — confirm before selling access.
@@ -382,3 +506,7 @@ Read on 26 November 2026:
 - Model provider token costs and the exact current model ID.
 - Open-Meteo's paid plan prices (the page lists tiers, not amounts, in the text fetched).
 - `exceljs`'s current maintenance state.
+- Nuitee rates/prebook per-call pricing and live-key terms (PRD §8).
+- Whether the sandbox key may be used on a public deployment under Nuitee's terms; the member supplied it for this app, but the contract was not read.
+- That `pdf-lib` produces a valid A4 PDF with an embedded JPEG on this Vercel runtime — chosen on capability and dependency profile, **not yet run**. The build must open the generated file before calling the PDF done.
+- Nuitee's permission to embed a supplier photo in a generated PDF (PRD A31, §8).
