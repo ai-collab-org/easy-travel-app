@@ -76,6 +76,8 @@ export default function PlanView({ row }: { row: PlanRow }) {
 
   return (
     <section className="plan" id="plan">
+      <div className="plan-layout">
+      <aside className="plan-rail">
       <div className="plan-head">
         <div>
           <p className="eyebrow">Generated plan</p>
@@ -112,7 +114,9 @@ export default function PlanView({ row }: { row: PlanRow }) {
         </div>
         <DownloadButtons planId={row.id} />
       </div>
+      </aside>
 
+      <div className="plan-main">
       <p className="plan-summary">{row.plan.summary}</p>
 
       <HotelSection key={row.id} row={clientRow} />
@@ -190,6 +194,8 @@ export default function PlanView({ row }: { row: PlanRow }) {
           forecast window; later days are marked unavailable. Verify a hotel
           price before relying on it.
         </p>
+      </div>
+      </div>
       </div>
     </section>
   );

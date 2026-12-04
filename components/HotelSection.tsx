@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { verifyHotel } from "@/app/actions";
+import { apiSearchHotels, apiVerifyHotel } from "@/lib/api";
 import { splitOccupancies } from "@/lib/input";
 import { formatMoney, isCurrency } from "@/lib/money";
 import {
@@ -113,29 +113,21 @@ export default function HotelSection({ row }: { row: PlanRow }) {
     setNote(null);
     setShowAll(false);
     try {
-      const res = await fetch("/api/hotels/search", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          placeId: row.place_id,
-          start: row.start_date,
-          end: row.end_date,
-          adults: row.adults,
-          childrenAges: row.children_ages,
-          rooms: row.rooms,
-          nationality: row.nationality,
-          purpose: row.purpose,
-          currency: row.currency,
-        }),
+      const result = await apiSearchHotels({
+        placeId: row.place_id,
+        start: row.start_date,
+        end: row.end_date,
+        adults: row.adults,
+        childrenAges: row.children_ages,
+        rooms: row.rooms,
+        nationality: row.nationality,
+        purpose: row.purpose,
+        currency: row.currency,
       });
-      const json = (await res.json()) as {
-        offers?: HotelOffer[];
-        error?: string;
-      };
-      if (!res.ok) throw new Error(json.error ?? "Hotel search failed.");
-      setOffers(json.offers ?? []);
+      if (!result.ok) throw new Error(result.message);
+      setOffers(result.offers);
       setSearched(true);
-      if ((json.offers ?? []).length === 0) {
+      if (result.offers.length === 0) {
         setError("No hotels available for these dates. Try changing dates or rooms.");
       }
     } catch (err) {
@@ -165,7 +157,7 @@ export default function HotelSection({ row }: { row: PlanRow }) {
     setError(null);
     setNote(null);
     try {
-      const result = await verifyHotel(row.id, offer);
+      const result = await apiVerifyHotel(row.id, offer);
       if (!result.ok) {
         setError(result.message);
         return;
@@ -198,7 +190,7 @@ export default function HotelSection({ row }: { row: PlanRow }) {
   const selected = row.hotel;
 
   return (
-    <section className="hotels" aria-labelledby="hotels-title">
+    <section className="hotels" id="hotels" aria-labelledby="hotels-title">
       <div className="hotels-head">
         <div>
           <p className="eyebrow">Stay</p>

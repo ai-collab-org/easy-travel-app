@@ -121,11 +121,11 @@ try {
   await page.screenshot({ path: "shots/v2-verified-1440.png", fullPage: true });
 
   const xlsxHref = await page
-    .locator('a[href*="format=xlsx"]')
+    .locator('a[href*="exports/xlsx"]')
     .first()
     .getAttribute("href");
   const pdfHref = await page
-    .locator('a[href*="format=pdf"]')
+    .locator('a[href*="exports/pdf"]')
     .first()
     .getAttribute("href");
   const xlsx = await page.context().request.get(base + xlsxHref);

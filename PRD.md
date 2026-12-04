@@ -1,12 +1,14 @@
-# PRD — Easy Travel AI Agent App
+# PRD — Travio
 
-**Status: DRAFT** · Owner: member · Written: 26 November 2026 · Rev 11, 2 December 2026 (daily spend follows currency; nightly budget range and recommendation added — Q36–Q37 recorded; no open decisions)
+**Status: DRAFT** · Owner: member · Written: 26 November 2026 · Rev 12, 3 December 2026 (Travio name/logo and the Travelocity-inspired interface direction added — Q38–Q39 recorded; no open decisions)
 
 This document answers exactly one question: **what are we building, and for whom.** It does not answer how.
 
 > **Amendment, 26 Nov 2026 (after the build instruction).** The member asked for the plan to be kept in Supabase so it is still on screen after a refresh, using the publishable browser key. That reverses Q4's "download only, nothing stored" and the stateless decision the tech stack called the most expensive to reverse. Everything else here stands. Recorded as **D21**; §2 Q4 and §5 are annotated, and §4 item 9 now includes the stored copy.
 
 > **Amendment, 1 Dec 2026 (real-time hotels and structured trip inputs).** The member asked for live hotel prices and availability from Nuitee Connect, and for the form to collect travellers (adults and children with ages), rooms, work/leisure purpose, preference checkboxes and nationality — with **no free-text preference**. This supersedes Q2's "weather only", Q8's tier-only hotel, Q15b's accommodation-inclusive daily figure, and Q3b's free-text preference. Hotels now come from live Nuitee offers for the whole stay; the traveller selects one, and Prebook verifies the final price. **Booking and payment remain out of scope (Q22).** Decisions recorded as **Q16–Q26** and **D22–D32**; affected sections are annotated below. The sandbox key supplied by the member was tested on 1 Dec and all four endpoints in the requested flow returned 200 (see `TECH-STACK.md` §9).
+
+> **Amendment, 3 Dec 2026 (Travio name, logo and interface revamp).** The member supplied the product name **Travio**, a logo — navy globe with a gold paper plane and the Travio wordmark — and a visual reference, the Travelocity Canada search/results screen. This supersedes Q12's "Easy Travel AI Agent App" and sets the interface direction: a dense navy utility header, a search-style planning bar, a left trip-summary rail and horizontal hotel result cards on a white/off-white canvas. It is a **layout and brand reference only**: no Travelocity trademark, copy, member pricing, hearts/favourites, map inventory, "300+ properties" claim or booking flow is introduced. Decisions recorded as **Q38–Q39** and **D45–D46**; §9 records the tokens and layout rules.
 
 > **Amendment, 2 Dec 2026 (daily-spend currency and hotel budget range).** The member asked that the estimated daily spend follow the chosen currency instead of always showing dollars, and that the traveller be able to set a **per-night price range** with the app recommending a hotel based on it. This supersedes Q25's USD-only daily figure (now Q36) and adds Q37. Decisions recorded as **Q36–Q37** and **D42–D44**. Implementation was completed on 2 Dec under Phase G.
 
@@ -16,17 +18,17 @@ This document answers exactly one question: **what are we building, and for whom
 
 > **Read §2 first.** Every question is decided, and the five flag-points you were asked to confirm are confirmed: **A15** (a single-day trip is allowed), **A17** ("1 month" = one calendar month from the start date), **A18** (the horizon ends at the last day of the calendar year after next), **A19** (per-day volume is fixed by the sample itinerary), **A21** (the daily figure is for one person, accommodation included). What is left is supply, not decision — §8.
 
-**A note on wording.** Your idea is quoted verbatim in §1, including the product words inside it. Outside quotation marks this document names no technology. One exception: the product name you chose (Q12) contains a word that is also a technology term; it is used only as the name.
+**A note on wording.** Your idea is quoted verbatim in §1, including the product words inside it. Outside quotation marks this document names no technology. The product name is **Travio** (Q38).
 
-**Decided:** Q1 traveler · Q2 weather + live hotel rates/availability (amended 1 Dec) · Q3b type-ahead location; only location and dates mandatory · Q4 download + Supabase storage · Q5 day-by-day with meals, travel time, estimated non-hotel costs · Q6 one destination · Q7 weather gap → plan continues with a note; total generation failure → generic error, no plan · Q8b sightseeing as generated prose · Q9 current-to-future dates, ≤ 1 month, ≤ next 2 years · Q11 wording chosen by the assistant · Q12 product name **Easy Travel AI Agent App** · Q13 regenerate only · Q15 currency (amended by Q34) · Q16 child ages · Q17 rooms auto-split · Q18 preference checkboxes · Q19 purpose affects plan and hotels · Q20 one live hotel per trip · Q21 real price display · Q22 prebook verify only, no booking · Q23 nationality selector · Q24 sandbox for now · Q25 daily estimate excludes hotel · Q26 checkout day after end · Q27 on-demand hotel and room photos (12 + 4) · Q28 in-page photo popup · Q29 Excel or PDF, two buttons · Q30 A4 PDF with one hotel photo · Q31 text-only Excel with hotel details · Q32 no offer IDs or booking links in downloads · Q33 photo limits, lazy load and labelled failure · Q34 five-currency selector · Q35 neutral download buttons · Q36 daily spend in the plan currency · Q37 per-night budget range and best-value recommendation. *(Q8, Q15, Q15b and Q25's USD-only rule were superseded on 1 Dec / 2 Dec.)*
-**Nothing is open.** Every question and every flagged assumption is confirmed. What remains is supply: a sample itinerary (which fixes the per-day volume, A19) and, only if this is shown outside, brand assets.
+**Decided:** Q1 traveler · Q2 weather + live hotel rates/availability (amended 1 Dec) · Q3b type-ahead location; only location and dates mandatory · Q4 download + Supabase storage · Q5 day-by-day with meals, travel time, estimated non-hotel costs · Q6 one destination · Q7 weather gap → plan continues with a note; total generation failure → generic error, no plan · Q8b sightseeing as generated prose · Q9 current-to-future dates, ≤ 1 month, ≤ next 2 years · Q11 wording chosen by the assistant · Q12 product name **Travio** · Q13 regenerate only · Q15 currency (amended by Q34) · Q16 child ages · Q17 rooms auto-split · Q18 preference checkboxes · Q19 purpose affects plan and hotels · Q20 one live hotel per trip · Q21 real price display · Q22 prebook verify only, no booking · Q23 nationality selector · Q24 sandbox for now · Q25 daily estimate excludes hotel · Q26 checkout day after end · Q27 on-demand hotel and room photos (12 + 4) · Q28 in-page photo popup · Q29 Excel or PDF, two buttons · Q30 A4 PDF with one hotel photo · Q31 text-only Excel with hotel details · Q32 no offer IDs or booking links in downloads · Q33 photo limits, lazy load and labelled failure · Q34 five-currency selector · Q35 neutral download buttons · Q36 daily spend in the plan currency · Q37 per-night budget range and best-value recommendation · Q38 Travio name and supplied logo · Q39 Travelocity-inspired layout without its features. *(Q8, Q15, Q15b and Q25's USD-only rule were superseded on 1 Dec / 2 Dec; Q12 was superseded on 3 Dec by Q38.)*
+**Nothing is open.** Every question and every flagged assumption is confirmed. What remains is supply: a sample itinerary (which fixes the per-day volume, A19) and the original Travio logo file in a usable resolution (A36).
 
 ---
 
 ## 1. What was said, and what it means for the build
 
 **"Travel Assitant Agent"** *(the name you first wrote)*
-**Decided (Q12): the product is called Easy Travel AI Agent App.** Cost of the name: "Agent" still promises it acts on your behalf, while the product only produces a plan — so the first thing a user expects is a booking they will not get. The word "Easy" raises the bar on the first screen: any friction at all contradicts the name. Spelling is now fixed, so it can appear in public.
+**Decided (Q38): the product is called Travio.** The member supplied the name, the logo and the visual direction on 3 Dec. The name is short, travel-adjacent and does not promise a booking it cannot make. The logo lockup is a navy globe with a gold paper-plane mark and the wordmark **Travio**; it is used consistently in the header, browser metadata and the PDF/Excel headers.
 
 **"call tools to get some info like weather, local sightseeing and hotels might be from google"**
 **Decided (Q2): only weather is live.** Hotels and sightseeing come from the assistant's knowledge. Cost: the app cannot verify a hotel, a price, or an opening time, so every place claim is a suggestion — and Q11 hands the wording of that warning to the assistant, so it must be checked rather than trusted. *(Amended 1 Dec: hotels and their prices are now live via Nuitee — Q20. Sightseeing remains generated and unverified.)*
@@ -84,7 +86,7 @@ Field validation for the two mandatory inputs stays specific (A16). Consequence,
 
 **Q11 — Trust wording chosen by the assistant.** Recorded as given. Consequence: wording varies per plan, so "every cost is labelled an estimate" is a property we must **check on every output**, not one guaranteed by design. If you ever want the warnings fixed and only the prose generated, that is a small change — the only place this document pushes back.
 
-**Q12 — Name → EASY TRAVEL AI AGENT APP.** Fixed spelling, usable in public. Consequence: "Agent" over-promises action; "Easy" sets a high bar for the first screen.
+**Q12 — Name → TRAVIO (superseded 3 Dec by Q38).** *(Original: Easy Travel AI Agent App.)*
 
 **Q13 — Regeneration → REGENERATE ONLY, NO EDITING.** The traveller changes inputs and generates again; the new plan becomes the one on screen. *(After the 26 Nov amendment, the previous plan is no longer destroyed: it stays in the saved list.)* Nothing can be edited.
 
@@ -141,6 +143,10 @@ Field validation for the two mandatory inputs stays specific (A16). Consequence,
 - If **no** hotel falls inside the range, the app does not invent one: it says "No hotels inside your range" and shows the nearest offers above and below, with the same view-only "Show all offers" option. No "Best value" badge is shown for a range with no match.
 - With both fields blank, there is no filter and the best-value badge is chosen across all offers.
 
+**Q38 — Brand → TRAVIO WITH THE SUPPLIED LOGO.** The product name is **Travio**. The full lockup is the supplied navy globe + gold paper-plane mark + Travio wordmark. It appears in the header, the browser title/favicon, the PDF cover and the Excel title. The logo is never stretched, recoloured, cropped into the wordmark, or replaced with a generic plane icon. On the navy header, use a reversed lockup (white wordmark, gold plane); if only the supplied light-background raster exists, place the original on a white panel until the reversed asset is produced (A36). Minimum digital height 28 px; clear space at least the height of the "T" on every side; alt text "Travio".
+
+**Q39 — Interface direction → TRAVELOCITY-STYLE SEARCH/RESULTS DENSITY, ADAPTED TO THIS PRODUCT.** The page takes the *layout language* of the supplied Travelocity screen, not its content: a navy utility header with the logo, a white search-style planning bar, a left rail for the trip summary and budget, and a right column of horizontal hotel result cards with the photo left, details middle and price right. On a laptop the rail is sticky; at 375 px everything is one column. It does not add a map, favourites, member discounts, "300+ properties", property-name search, home listings or a booking flow, because none of those are in scope. The full tokens and layout rules are in §9.
+
 ---
 
 ## 3. Who this is for
@@ -177,6 +183,7 @@ Field validation for the two mandatory inputs stays specific (A16). Consequence,
 12. Two download buttons, **Excel** and **PDF**, producing the same plan and labels in either format; the PDF is A4 portrait with one selected-hotel photo and a labelled placeholder if that image cannot load; the Excel is text-only with the hotel details; neither contains an offer ID or a booking link (Q29–Q32).
 13. A saved copy so the plan is still there after a refresh (26 Nov amendment), including the traveller's inputs, the chosen hotel snapshot and the verified price.
 14. Works on a phone, one column, including the hotel list, the photo gallery, the popup and the occupancy summary.
+15. The Travio brand and the Q39 layout direction: logo-led navy header, search-style planning bar, trip-summary rail, horizontal hotel cards and a consistent navy/gold/white palette across the screen and downloads.
 
 **Rules confirmed and now locked:**
 - A single-day range is allowed. The maximum is one calendar month from the start date. The horizon ends at the last day of the calendar year after next (A15, A17, A18). The hotel stay is the same range; checkout is the day after the end date (Q26).
@@ -225,6 +232,10 @@ This is the list to read back to the client.
 | Auto-selecting the recommended hotel | The best-value hotel gets a badge only; the traveller still selects and verifies (Q37). |
 | Changing the saved budget range without regenerating | Showing all offers is view-only; changing the saved range means a new plan (Q37). |
 | Operator dashboard or stored records | Q1 + Q4. |
+| A clone of Travelocity's content or features | The supplied screen is a **layout reference only** (Q39): no Travelocity logo, trademark, copy, member pricing, hearts, map inventory, property search, home listings, "300+ properties" claim or booking flow. |
+| Invented supply claims or ratings | The app shows only live Nuitee inventory and its own recommendations; no "300+ properties" or review count that Nuitee did not return. |
+| A map view or neighbourhood filters | Not in scope; the left rail is a trip summary, not a filter panel. |
+| Favourites, member discounts, "reserve now, pay later" | Not built; they imply account/payment features the PRD excludes. |
 
 ---
 
@@ -243,6 +254,8 @@ This is the list to read back to the client.
 **Phase 5 — Photos, both downloads and currency (added 1 Dec).** The photo gallery: main photo on each card, up to 12 hotel photos and 4 mapped-room photos loaded on demand, and an accessible in-page viewer. The currency dropdown (INR/USD/CAD/AUD/EUR) is sent to Nuitee and shown on every hotel figure, including the daily estimate. The download split: two neutral buttons; the clicked one takes the brand colour; Excel and PDF carry the same plan, labels, currency and public hotel facts, with no offer IDs or booking links.
 
 **Phase 6 — Nightly budget range and recommendation (added 2 Dec).** Optional min/max nightly fields in the form, saved with the plan in the chosen currency. The hotel list is filtered to the range, out-of-range offers are hidden behind a count and a view-only "Show all offers", and the best-value in-range hotel is badged. No in-range offers means a labelled nearest-offers state, never an invented hotel.
+
+**Phase 7 — Travio brand and interface revamp (added 3 Dec).** Apply Q38/Q39: save the supplied logo asset, add the navy header and reversed lockup, switch headings to the new sans pairing, restyle the form as a search-style planning bar, add the trip-summary rail and restyle hotel results as horizontal cards. The itinerary stays readable and the existing labels, photo dialog, downloads and 375 px behaviour remain intact. No new product features are added.
 
 **Gate:** don't polish before Phase 1 has been run end to end and its output read. The hotel integration is proven against one real sandbox search before its UI is styled. The gallery is proven against one real hotel's photos before the popup is styled, and both files are opened and read before either download is called done.
 
@@ -276,6 +289,9 @@ Numbers are **proposed targets** (A9) until confirmed.
 22. **Download buttons:** on load, both buttons have identical secondary styling; after clicking one, only that button takes the brand colour, 10/10; no button is pre-highlighted.
 23. **Daily currency:** 20/20 plans show every daily figure in the plan's currency with its ISO code; 0 daily figures labelled USD on a non-USD plan; 0 conversions in the database or the rendered output.
 24. **Budget range:** 16/16 test cases (blank, min only, max only, both, min > max, no match) filter exactly; out-of-range offers are hidden with a count; "Show all offers" reveals them without changing the saved range or badge; the best-value badge is the highest rating ÷ per-night inside the range; no match shows nearest offers and no badge.
+25. **Brand consistency:** the visible name is **Travio** in the header, page title, PDF cover and Excel title; 0 "Easy Travel AI Agent App" strings remain on screen or in files; the supplied logo lockup is used without distortion, and its alt text is "Travio".
+26. **Visual direction:** at 1440 px the header is navy, the planning bar is white and search-shaped, the trip-summary rail is sticky and hotel cards are horizontal; at 375 px it is one column with no horizontal scroll and every control ≥ 44 px. Contrast pairs pass AA and are recorded.
+27. **Reference without invention:** 0 map, favourites, member discounts, "300+ properties", Travelocity logo or booking elements appear; 0 non-Nuitee ratings/review counts are shown.
 
 ---
 
@@ -290,8 +306,78 @@ Nothing is waiting on a decision any more. These are supplies. (The selectable-l
 | Nuitee commercial terms | Confirm sandbox and live call pricing/limits and whether displaying Nuitee prices on a public demo is permitted. Sandbox was tested; the contract was not read. | member |
 | Weather data terms | Confirm the chosen free weather source's non-commercial term is acceptable for the intended use. Evaluation needs no account; monetising needs a paid licence. | member |
 | A filled-in sample itinerary | One example you would accept, in your words, with a per-person daily figure and a preference set. Acceptance test for Phase 1, and it fixes A19. | member |
-| Brand assets | Palette and logo, only if this is shown to anyone outside. | member |
+| Brand assets | The supplied Travio logo (original file, ideally SVG or ≥2× PNG) and a reversed white/gold lockup for the navy header. The palette is set in §9; font licences are Google Fonts. | member |
 | Five test users | A 30-minute slot for the completion and download checks. | member |
+
+---
+
+## 9. Brand and interface direction (added 3 Dec 2026)
+
+This section is the visual brief. It governs the screen and the documents; it does not add product features.
+
+### 9.1 Name and logo
+
+- **Name:** Travio. Always capital T, lowercase remainder. Use it in the page title, header, PDF cover, Excel title and metadata. "Easy Travel AI Agent App" must not remain on screen or in generated files.
+- **Lockup:** supplied navy globe + gold paper-plane mark + Travio wordmark. Use the full lockup in the header and PDF; use the mark alone only for the favicon/small icon.
+- **Placement:** header left, 28–36 px high on a laptop and 26–30 px on a phone; clear space at least the cap-height of the "T" on all sides.
+- **On navy:** reversed lockup with a white wordmark and gold plane. If only the light-background raster exists, place the original on a white rounded panel; do not recolour the navy wordmark into invisibility.
+- **Never:** stretch, crop the wordmark, rotate, add shadows/glows, place the full-colour lockup on a busy photo, or substitute a generic plane icon.
+- **Asset:** save the supplied original under `public/brand/`; keep a 2× PNG (A36). Alt text is always "Travio".
+
+### 9.2 Colour tokens
+
+Use only these on the screen and in the documents; white and the two neutrals are the only additions.
+
+| Token | Hex | Use |
+|---|---|---|
+| `--navy` | `#0B2A4A` | Header, footer, dark text, primary filled buttons |
+| `--royal` | `#1F5FA8` | Links, active states, search action, focus ring |
+| `--gold` | `#E8A33D` | Logo plane, best-value accent, one highlight per view; never body text on white |
+| `--paper` | `#F7F6F2` | Page canvas and quiet section fills |
+| `--surface` | `#FFFFFF` | Cards, planning bar, dialogs |
+| `--ink` | `#142033` | Body text on light surfaces |
+| `--muted` | `#5C6675` | Secondary text and labels |
+| `--line` | `#D8DDE4` | Borders and dividers |
+| `--success` | `#1B7F4B` | Verified badge |
+| `--danger` | `#B42318` | Errors only |
+
+Contrast is measured, not judged: white on navy and white on royal pass AA; navy on gold and ink on paper pass AA; gold is not used for small text on white. Every new pair goes into `WORKLOG.md` with its ratio.
+
+### 9.3 Type
+
+- **Headings:** Manrope, weights 600–800. It gives the dense, geometric feel of the reference without copying its wordmark.
+- **Body and controls:** Public Sans, 16 px minimum, line-height about 1.5.
+- **Numbers and prices:** Public Sans with tabular figures where supported; prices are the loudest text inside a hotel card.
+- **Logo wordmark:** the supplied artwork only; do not typeset "Travio" in Manrope as a substitute.
+
+### 9.4 Page layout
+
+**Header (desktop):** 64–72 px navy bar, full-width, logo left; links "Plan a trip", "How it works", "Saved plans"; currency/selector at the right. On a phone: 56–60 px, logo + a compact menu/currency control; no horizontal scroll.
+
+**Planning bar:** directly under the header, a white surface with a thin border and 12 px radius, not a giant hero. One row on a laptop: Destination, Dates, Travellers, Rooms, and a royal "Build the itinerary" button. Budget, currency and preferences sit in a second, quieter row or in the left rail. On a phone the fields stack inside the same card, and the button is full width.
+
+**Two-column body (≥1024 px):**
+- **Left rail, 300–340 px:** sticky trip summary — destination, dates, travellers/rooms, occupancy, currency, nightly budget, preference chips. It is a summary, **not** a map or a filter panel. On a phone it collapses above the plan and is not sticky.
+- **Right column:** hotel results first, then the itinerary. Hotel cards are **horizontal**: photo 240–280 px on the left, name/rating/room/facilities in the middle, price and actions on the right; 1 px border, 12 px radius, white surface, no heavy shadow. The existing "Best value", "Outside your range", "Sandbox rates" and verified badges remain.
+- **Tabs/anchor bar:** "Trip plan", "Hotels", "Downloads" may act as in-page anchors. They are not inventory filters; do not add "Homes" or "All stays" tabs that have no data behind them.
+
+**Itinerary:** a dense vertical day list; day number in the rail, content on the right. Keep the existing labels, weather states, daily estimate and empty states. Do not return to a centred oversized hero or three equal cards in a row.
+
+**Spacing:** 64–80 px between major sections on a laptop, 40–48 px on a phone; one idea per section. Cards and buttons use one radius (12 px). Controls are at least 44 px tall.
+
+### 9.5 Motion and interaction
+
+- One gentle fade/translate on section entry, under 600 ms; disabled under `prefers-reduced-motion`.
+- Hover raises a card border, not its shadow; focus rings use royal blue and are never removed.
+- No autoplay, no looping animation.
+
+### 9.6 What the reference does not authorise
+
+Travelocity is a layout reference only (Q39). Do not copy its logo, name, copy, star ratings, review counts, member prices, "300+ properties" claim, map, hearts, home tabs, "reserve now, pay later" or booking flow. The only supply shown is what Nuitee returns; the only recommendation is the app's deterministic best-value badge.
+
+### 9.7 Documents
+
+The PDF cover uses navy with the reversed lockup or the Travio wordmark in white; the Excel title uses "Travio" in the navy text colour. Both keep the existing labels, currency handling, photo credit and no-ID rule. The logo does not replace any required label.
 
 ---
 
@@ -314,7 +400,7 @@ Answered items are recorded as decisions and stay in the list so nothing silentl
 - **D11 — Currency was USD only.** Q15. *(Superseded 1 Dec by Q34: five-currency choice, no conversion.)*
 - **D12 — Sightseeing is generated prose.** Q8b.
 - **D13 — Cost is per person per day; hotel band is budget / mid / premium with no numbers.** Q15b. *(Superseded 1 Dec: daily cost excludes the hotel and the hotel has a real price — Q21, Q25.)*
-- **D14 — Product name: Easy Travel AI Agent App.** Q12.
+- **D14 — Product name: Travio.** Q12, superseded 3 Dec by Q38.
 - **D15 — Regenerate only; no editing.** Q13.
 - **D16 (was A15) — Same-day trips allowed.** Confirmed 26 Nov.
 - **D17 (was A17) — "1 month" = one calendar month from the start date.** Confirmed 26 Nov.
@@ -345,6 +431,8 @@ Answered items are recorded as decisions and stay in the list so nothing silentl
 - **D42 (was Q36) — Daily estimate is generated in the plan's chosen currency, with no conversion.** Confirmed 2 Dec.
 - **D43 (was Q37) — Optional min/max nightly budget per all rooms, saved with the plan.** Confirmed 2 Dec.
 - **D44 (was Q37) — In-range hotels only, hidden count + view-only "Show all offers", one best-value badge (rating ÷ price), nearest offers when none match, no auto-selection.** Confirmed 2 Dec.
+- **D45 (was Q38) — Product name Travio; supplied globe/plane/wordmark lockup; reversed lockup on navy; no distortion.** Confirmed 3 Dec.
+- **D46 (was Q39) — Travelocity-style density adapted to this product: navy header, search-style bar, summary rail, horizontal hotel cards; no Travelocity features or trademarks.** Confirmed 3 Dec.
 
 ### Assumptions still in force (recorded so they stay visible)
 
@@ -368,3 +456,5 @@ Answered items are recorded as decisions and stay in the list so nothing silentl
 - **A33 — Currency support is Nuitee's.** Sandbox rates and one prebook were verified for INR, CAD, AUD and EUR alongside USD on 1 Dec. Live-key coverage for every currency was not tested. If Nuitee cannot return the chosen currency, the app shows no hotel price rather than converting one. The daily non-hotel estimate is generated in the same currency (Q36) and is labelled as an estimate.
 - **A34 — Daily estimates in other currencies are model judgement, not FX.** Asking the model for INR, CAD, AUD or EUR removes the currency mismatch but does not make the number a converted or verified figure. It remains an estimate (Q25, Q36), and the app does not apply an exchange rate or clamp the model's amount.
 - **A35 — "Best value" is a deterministic rule, not a quality claim.** It uses only the live rating and per-night price returned for the offers; hotels without a rating fall back to cheapest. The badge says "Best value in your range", never "best hotel" or "recommended by experts".
+- **A36 — Logo asset and licence.** The supplied Travio logo is a raster image from chat, not a vector file. The implementation must save the original without redrawing it, generate a reversed variant for the navy header, and keep a 2× PNG for retina. If the member supplies an SVG later, prefer it. The member confirms the logo is theirs to use.
+- **A37 — Travelocity is a layout reference, not a content or feature source.** The reference informs header, search-bar, rail and card density. It does not license Travelocity copy, marks, ratings, prices or inventory, and it does not add map, favourites, member pricing or booking features.

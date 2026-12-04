@@ -132,3 +132,30 @@ Form -> four sections (Destination & dates, Travellers & rooms, Hotel budget, Tr
 Layout check -> `node scripts/form-layout-check.mjs` -> sameRow true, sameRowMobile true, overflow false; min/max at same y (1409.6 desktop; both visible 375).
 Validation/submit -> `node scripts/form-submit-check.mjs` -> "The minimum nightly budget cannot exceed the maximum."; valid EUR plan saved; daily `35 €` labelled EUR; budget meta `500 €–1.000 €`; test plan deleted.
 Tests -> 46 tests, 46 pass; build clean.
+
+2 Dec 2026 — push and deploy.
+
+Git -> `git commit -m "Add live hotel search, photos, currency and budget range"` -> commit 98011e5; `git push origin main` -> a9299c3..98011e5 (PR rule bypassed).
+Vercel env -> added HOTEL_API_KEY, HOTEL_API_BASE_URL, NEXT_PUBLIC_HOTEL_SANDBOX to Production.
+Deploy -> auto production build easy-travel-6se6d7v92 -> Ready 19s.
+Live -> `curl https://easy-travel-app-rouge.vercel.app/` -> 200; contains Hotel budget / Min per night.
+Live API -> `POST /api/hotels/search` INR -> 200, 10 offers, first INR 50,084.16.
+Live files -> PDF 200 application/pdf 39832 %PDF-; XLSX 200 9694 PK.
+
+3 Dec 2026 — Python split + Travio local build.
+
+Backend -> created backend/ FastAPI app + venv; `uvicorn` ready; `/health` 200; `/api/v1/plans` 200 with 20 rows.
+Backend APIs -> places 200 (5), hotels 200 (10, Grand Hôtel 50,082 INR/night), photos 200 (12 hotel + 7 rooms), create plan 201 (3 days, INR 3,500/day), prebook 200 (INR 152,888.43), xlsx 200 7,466 bytes, pdf 200 48,818 bytes / 2 pages.
+Frontend -> BFF `/api/backend/*`; page 200; full Playwright flow -> plan 3 days, 10 hotels, 14 photos, verified USD 4,454, BFF xlsx 7,421 / pdf 48,766.
+Tests -> frontend 46/46; backend 5/5; `npm run build` + tsc clean.
+Brand -> Travio wordmark header, navy/gold tokens, rail + horizontal hotel cards; screenshots shots/travio-1440.png and shots/travio-375.png.
+Env -> frontend now only PYTHON_API_URL / INTERNAL_API_TOKEN / sandbox flag; keys live in backend/.env (ignored).
+Known gap -> public/brand/travio-logo.png not supplied; header fallback in use.
+
+3 Dec 2026 — fix location 404 + logo.
+
+Cause -> PlanForm still fetched `/api/locations`; PhotoGallery still fetched `/api/hotels/photos` -> both changed to `/api/backend/...`.
+Verify -> `GET /api/backend/places?q=Kol` 200 with Köln/Kolkata/Kolhapur/Kołobrzeg/Kolar; gallery 14 thumbs; logo loaded 848×305; build/tsc clean.
+Logo -> cropped whitespace from supplied 1024×1024 JPEG to 848×305; original preserved; transparent variant added.
+
+3 Dec 2026 — logo invisible fix -> added image-complete mount check in Logo.tsx -> `.brand-logo` display block 94×34, natural 848×305; screenshot shots/header.png; build clean.

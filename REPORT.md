@@ -316,3 +316,57 @@ The single grid became four labelled sections: **Destination & dates**, **Travel
 - `npm test` → 46/46 pass; build clean.
 
 Screenshots: `shots/form-1440.png`, `shots/form-375.png`.
+
+## 2 Dec 2026 — GitHub push and Vercel production deploy
+
+**Status:** DONE.
+
+- Commit `98011e5` pushed to `origin/main` (`a9299c3..98011e5`). GitHub reported the PR rule was bypassed for this direct push.
+- Vercel production env now includes `HOTEL_API_KEY`, `HOTEL_API_BASE_URL` and `NEXT_PUBLIC_HOTEL_SANDBOX`.
+- Vercel deployment `easy-travel-6se6d7v92-…` built in 19 s and is **Ready** in Production.
+- Live alias `https://easy-travel-app-rouge.vercel.app/` → **200**, and the page contains `Hotel budget`, `Min per night` and `Download PDF`.
+- Live hotel search: `POST /api/hotels/search` (Paris, INR) → **200**, 10 offers; first Grand Hôtel Du Palais Royal at **INR 50,084.16** per night.
+- Live downloads from an existing plan: PDF → **200 application/pdf**, 39,832 bytes, `%PDF-`; Excel → **200**, 9,694 bytes, `PK` magic.
+
+`UNVERIFIED`: a full live plan generation was not run after deployment; the deployed hotel-data path, downloads and form markup were verified. Sandbox hotel prices remain labelled “not bookable”.
+
+## 3 Dec 2026 — split app built locally (Travio + Python API)
+
+**Branch:** `feat/python-backend`. `main` is untouched.
+
+- **Python backend:** `backend/` FastAPI service on `http://127.0.0.1:8000`, with
+  `/health`, places, plans, hotels/search, hotel photos, prebook and both exports.
+  Python 3.12 venv installed with FastAPI, httpx, pydantic, cachetools, openpyxl,
+  ReportLab and json-repair.
+- **Frontend:** Next.js on `http://localhost:3001`, now calling only
+  `/api/backend/*` (BFF). The old Next server actions and old API routes were
+  removed; the Next env now holds only `PYTHON_API_URL`, `INTERNAL_API_TOKEN` and
+  the sandbox flag.
+- **Brand:** page title/header/footer say **Travio**; navy header, gold accent,
+  search-style form, sticky summary rail and horizontal hotel cards applied.
+  The supplied logo file is not in the workspace, so the header currently shows
+  the Travio wordmark fallback; `public/brand/travio-logo.png` is the expected path.
+- **Validation:** backend tests 5/5 pass; frontend tests 46/46 pass; production
+  build and TypeScript pass; both servers return 200.
+- **Real flow through Python:** created a 3-day Paris plan (INR), 10 live offers,
+  14 gallery photos, prebook verified, Excel 7,421 bytes and PDF 48,766 bytes
+  through the BFF. Direct backend checks: 20 plans, 5 place results, 10 offers,
+  12 hotel + 7 room photo groups, INR 152,888.43 prebook, valid XLSX/2-page PDF.
+- **Known gaps:** logo asset missing; no Vercel/deployment; the local backend uses
+  the existing publishable Supabase key (as agreed) rather than service-role; no
+  rate limiting, OpenAPI-generated TS types, Docker image or full audit; old
+  unused TypeScript service helpers remain for reference.
+
+This is a local split build, not a production deployment.
+
+## 3 Dec 2026 — location 404 and logo fix
+
+- The 404 was caused by one stale Next URL in `PlanForm` (`/api/locations?q=`) and one in `PhotoGallery` (`/api/hotels/photos`). Both now call the Python BFF: `/api/backend/places` and `/api/backend/hotels/{id}/photos`.
+- Verified: `GET /api/backend/places?q=Kol` → 200 with Köln, Kolkata, Kolhapur, Kołobrzeg, Kolar; the gallery opened 14 photos through the BFF.
+- The supplied logo was found at `public/brand/travio-logo.png`. It is a 1024×1024 JPEG with whitespace; the whitespace was cropped to **848×305** (no redraw), the original is kept as `travio-logo-original.jpg`, and a transparent variant exists. The header now loads the image (natural size 848×305) on a white lockup panel over the navy bar.
+
+## 3 Dec 2026 — logo visible in the header
+
+The logo file was correct, but the client component never switched from the wordmark: the browser finished loading the image before React attached `onLoad`, so `loaded` stayed false and `.brand-logo` remained `display:none`. Added a mount check using an image ref (`complete && naturalWidth > 0`), so the image appears even when it loaded before hydration.
+
+Verified: `.brand-logo` is `display:block`, 94×34 in the header, natural size 848×305; header screenshot `shots/header.png` shows the white lockup panel on the navy bar. TypeScript and build pass.

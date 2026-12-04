@@ -1,0 +1,315 @@
+# TECH-STACK-WITH-PYTHON — Easy Travel AI Agent App
+
+**Status:** DRAFT, v1 · Written 3 December 2026 · Inputs: `PRD.md` (Rev 11) and **100 users**.
+**Scope:** split the existing Next.js app into a Next.js/TypeScript frontend and a Python REST backend. The current `TECH-STACK.md` describes the still-running single-app architecture and remains the reference for the live site until cutover.
+**Implementation:** `IMPLEMENTATION-PLAN-WITH-PYTHON.md` (every step is **NOT STARTED**).
+
+This document answers one question: **what do we build the split version with, and why that?** Every choice is paired with the constraint that forced it. Where a choice is only a preference, it is labelled as one.
+
+> **Decision: pilot project, no user authentication.** The member accepts that plans are anonymous and the API is open to anyone who can reach it. This is a deliberate pilot trade-off, not an oversight. The mitigation is a Next.js server-side BFF plus rate limiting and provider spend caps. It is not a security boundary against a determined caller.
+
+> **Verified facts from the current build.** Nuitee sandbox endpoints (places, hotels, rates, prebook, hotel details) were exercised on 1 Dec 2026; the rates/prebook path works in INR, USD, CAD, AUD and EUR. Supabase `plans` holds 19 rows, including member-created plans, after the Phase G migration. The current Next app is live at `https://easy-travel-app-rouge.vercel.app`. Anything not verified here is marked `UNVERIFIED`.
+
+---
+
+## 0. The scale, in one line
+
+100 users, roughly 3 plans each, is **~300 generations a month**, a few hundred hotel searches and prebooks, and a few hundred downloads. The split adds one network hop and one service to operate; it does not change the load. The stack is chosen for a pilot, not for web scale.
+
+---
+
+## 1. Constraints and assumptions
+
+| # | Constraint | What it rules out |
+|---|---|---|
+| C1 | **100 users**, pilot scale | Queues, Redis clusters, Kubernetes, multi-region |
+| C2 | **One screen, no accounts, anonymous plans** (PRD Q1/Q4) | User tables, sessions, login, per-user permissions |
+| C3 | **Two live integrations: weather and hotels** (PRD Q2) | A third live source and an aggregation platform |
+| C4 | **Structured plan** with one selected hotel, daily estimates in the plan currency, nightly budget (PRD Q5, Q20, Q36, Q37) | Unvalidated free-text output |
+| C5 | **Frontend is Next.js + TypeScript; backend APIs are Python** | Moving UI logic into Python; a Python-rendered frontend |
+| C6 | **No user auth for the pilot** (member decision, 3 Dec) | A claim that the service is secure; storing PII |
+| C7 | **One Supabase project** | Separate dev/staging databases |
+| C8 | **Free tier until proven otherwise** | Anything whose free tier is a short trial |
+| C9 | **Hotel facts must be live** (PRD Q20–Q22) | Invented names, prices or availability |
+| C10 | **No booking, payment or guest data** (PRD Q22) | Booking endpoints, payment SDKs, guest PII |
+| C11 | **Two deployables:** Next on Vercel, Python on a separate host | A single Next deployment owning all server logic |
+
+**Assumptions**
+
+- A1. The Python service can be reached over HTTPS from Vercel and, if the direct mode is chosen, from the browser.
+- A2. The chosen Python host allows a request to run long enough for one model call plus one hotel call. If it does not, plan generation must become a background job (a larger change).
+- A3. The existing Supabase `plans` schema is the source of truth; the split does not add tables in the first cutover.
+- A4. Nuitee sandbox terms still permit this pilot; a live key is still required for real prices.
+- A5. There is no secret in the browser. The Python URL and service token live only in Next's server environment.
+- A6. The current Next implementation stays deployable until the Python flow passes the cutover checks; rollback is a Vercel redeploy, not a data migration.
+
+---
+
+## 2. Architecture
+
+```mermaid
+flowchart LR
+  B[Browser<br/>Next.js UI] -->|same-origin /api/backend/*| N[Next.js on Vercel<br/>BFF + UI]
+  N -->|REST + X-Internal-Token| P[FastAPI<br/>Python service]
+  P -->|service role| S[(Supabase Postgres)]
+  P -->|places, rates, photos, prebook| H[Nuitee Connect]
+  P -->|forecast + geocode| W[Open-Meteo]
+  P -->|one structured call| M[LLM provider]
+  H -->|public photo URLs| B
+  N -->|server-side fetch for SSR| P
+```
+
+**Request flow**
+
+1. The browser calls its own Next origin. No Python URL, key or CORS rule is needed in the browser.
+2. Next route handlers under `/api/backend/[...path]` forward the request to FastAPI with `X-Internal-Token`, a request ID and the original method/body. Binary responses are streamed through with their `Content-Type` and `Content-Disposition`.
+3. Next server components fetch `PYTHON_API_URL` directly for the initial page; they do not use the browser BFF.
+4. FastAPI owns all validation, Supabase reads/writes, model calls, Nuitee calls and document generation.
+5. Hotel photos remain **direct supplier URLs in the browser**. Python returns whitelisted URLs, not image bytes, except for the single photo embedded in a PDF.
+6. Downloaded files are produced by Python and streamed back through the BFF.
+
+**Why the BFF rather than direct browser → Python**
+
+- No CORS preflight, no exposed Python host, no service token in the browser.
+- One place to add rate limits, request IDs and error mapping.
+- The frontend can keep same-origin download links.
+- Cost: one extra hop. At this scale, negligible.
+- Direct browser → Python remains possible; then FastAPI needs explicit CORS allowlisting and per-IP rate limits. It is not the default.
+
+---
+
+## 3. Stack decisions
+
+### 3.1 Frontend — Next.js App Router + TypeScript
+
+- **Forced by:** C5 and the existing UI. The current sectioned form, plan view, hotel list, photo dialog and download buttons are reused.
+- **Keep:** React 19/Next 16 as installed, the repo's CSS, Fraunces/Public Sans, Zod client validation, native `<dialog>`, no component kit.
+- **Change:** remove server actions and direct Supabase access; add a typed API client and BFF proxy; keep the form's UX and IDs.
+- **Rejected:** rewriting the UI in Python/Jinja (loses the existing design and client behaviour); a separate React SPA build (two frontends for no gain).
+
+### 3.2 Backend — Python 3.12 + FastAPI
+
+- **Forced by:** C5 and the need for a typed REST contract with async I/O.
+- **Choice:** FastAPI + Uvicorn, Pydantic v2, `httpx` for every upstream call, `python-dotenv` only for local development. Deploy as a Docker image on Render, Fly.io or Railway.
+- **Why FastAPI:** native OpenAPI, Pydantic request/response models, async handlers for slow hotel/model calls, and a small dependency surface. It maps cleanly to the existing TypeScript endpoints.
+- **Rejected:**
+  - **Flask** — workable, but manual validation and no OpenAPI by default.
+  - **Django/DRF** — an ORM, admin and auth surface the pilot does not need.
+  - **Vercel Python functions inside the Next project** — possible, but mixes runtimes and ties a long-running API to the frontend deployment. A separate service is easier to reason about and roll back.
+
+### 3.3 API contract — versioned REST + OpenAPI
+
+- **Forced by:** C4/C5 and the split. The frontend and backend must agree without sharing a runtime.
+- **Choice:** `/api/v1`, JSON only, Pydantic models as the source of truth, OpenAPI at `/openapi.json`, and a small generated TypeScript type file (`openapi-typescript`) checked into the frontend. The plan JSON stays the same shape as today.
+- **Errors:** one shape, `{"error":{"code":"...","message":"..."}}`, with HTTP 400 for validation, 404 for missing, 502/504 for upstream failure. The frontend shows the message; it never parses upstream error text.
+- **Date/currency contracts:** ISO dates (`YYYY-MM-DD`), ISO-2 nationality, one of `USD|INR|CAD|AUD|EUR`, amounts as numbers plus a currency code.
+- **Rejected:** GraphQL (a new schema and client for five endpoints); sharing TypeScript types across languages (not possible without codegen); unversioned endpoints (a cutover change would break the UI).
+
+### 3.4 Database — Supabase Postgres, Python-owned
+
+- **Forced by:** C7 and the existing data.
+- **Choice:** keep the existing `plans` table and columns. Python uses the **service-role key** in production and a small repository module; the frontend no longer receives a Supabase key. For the local pilot, with the member’s agreement, it uses the existing publishable key server-side because the current anon policies allow the required reads/writes. Migrations stay as SQL files in the repo and are applied to the single project.
+- **Client:** `supabase-py` (service role) behind a repository interface. If its calls block the FastAPI event loop, run them in `asyncio.to_thread`; a later alternative is `asyncpg` against the Supabase pooler.
+- **RLS:** RLS stays on, but the service role bypasses it. Do not add anon policies for the new API; the browser has no direct DB access.
+- **Rejected:**
+  - Keeping browser reads with the publishable key — defeats the split and keeps a second data path.
+  - A second database or an ORM with migrations — unnecessary for one table.
+  - SQLite — wrong operational shape for a deployed service.
+
+### 3.5 Model — one OpenAI-compatible adapter
+
+- **Forced by:** C4 and the existing prompt/schema. The current app uses `deepseek-chat`; a Gemini key is available but its free-tier quota is separate and can be exhausted.
+- **Choice:** the official `openai` Python SDK with `base_url`, `api_key` and `model` from env. It works with DeepSeek and Gemini's OpenAI-compatible endpoint. Request JSON, strip price fragments, validate with Pydantic, and retry only on transport errors — never on a schema violation.
+- **Model choice:** configurable. `deepseek-chat` is the current working default; `gemini-3.5-flash-lite` is an option when quota is available. Do not hard-code a provider.
+- **Rejected:** one SDK per provider; a local model in the first cutover (extra host resources); streaming the itinerary (not needed for one call and complicates validation).
+
+### 3.6 Upstream clients — Nuitee, Open-Meteo, model
+
+- **Nuitee:** base `https://api.liteapi.travel/v3.0`, `X-API-Key`, `httpx.AsyncClient` with per-call timeouts (places 8 s, rates 15 s, content 10 s, details 10 s, prebook 20 s). Reuse the existing merge rule: rates responses do not carry hotel content, so merge `/data/hotels?hotelIds=…`.
+- **Photos:** `/data/hotel?hotelId=…`, cap 12 hotel + 4 room photos, allow only public HTTPS supplier hosts, return URLs.
+- **Weather:** Open-Meteo forecast and geocoding with a 5 s timeout; days outside the 16-day window are `null`, labelled.
+- **Model:** one call, timeout 120 s; no retries on validation failure.
+- **Caching:** `cachetools.TTLCache` in process (5 minutes) keyed by the full request (including currency and occupancy). This is per instance; acceptable for a pilot. Redis is a later option.
+- **Rejected:** putting an API gateway in front of three upstreams; a queue for hotel searches (the UI needs an immediate list).
+
+### 3.7 Documents — `openpyxl` and `ReportLab`
+
+- **Forced by:** PRD Q29–Q32 and the existing downloads.
+- **Excel:** `openpyxl` (text-only, two sheets, hotel block, notes, labels, no offer IDs).
+- **PDF:** `ReportLab` A4 portrait, text plus exactly one selected-hotel image. Fetch the image with `httpx` (5 s timeout), embed via `ImageReader`, and draw the labelled “Hotel photo unavailable” box on failure. Use ISO currency codes (`INR 3,500`) because the standard PDF font has no ₹ glyph.
+- **Rejected:**
+  - **WeasyPrint** — system libraries and font dependencies make serverless/container deploys brittle.
+  - **Puppeteer/headless Chrome** — heavy and unnecessary for text plus one image.
+  - **python-docx** — not the requested format.
+- **Shape:** the PDF is a snapshot; it carries the search/verified time, the estimate/exclusion labels, the sandbox note and the photo credit. No booking links or supplier IDs.
+
+### 3.8 Validation and business rules — Pydantic v2
+
+- **Forced by:** C4 and the current Zod rules. The Python service must re-check everything; the browser is not trusted.
+- **Models:** `Place`, `CreatePlanRequest`, `Plan`, `Day`, `HotelOffer`, `HotelSnapshot`, `PhotoSet`, `PrebookResult`.
+- **Rules to port exactly:** 1–5 rooms, 1–9 guests, rooms ≤ adults, ages 0–17, dates inside the PRD window, checkout = end + 1, budget `0 ≤ min ≤ max` with max > 0, one of five currencies, no free-text preference.
+- **Labels:** the same deterministic post-check as the current app. A missing required label is prepended in code, not left to the model.
+- **Rejected:** relying on the model's schema; regex-repairing malformed JSON; duplicating rules only in Next.
+
+### 3.9 No user authentication — pilot decision
+
+- **Decision:** no accounts, no login, no user tokens. Plans are anonymous, as in the PRD.
+- **Consequences:** anyone who can reach the Python API can create, read, update or delete plans and spend the model/Nuitee quota. The BFF hides the Python host but is not a security boundary.
+- **Guardrails, still required:**
+  - `X-Internal-Token` between Next and Python (service-to-service only; not a user auth claim).
+  - Per-IP rate limits in FastAPI (for example 10 plan generations/hour and 20 hotel searches/hour; tune after measurement).
+  - Hard spend caps in the model and Nuitee dashboards.
+  - CORS closed unless direct browser mode is deliberately enabled.
+  - No guest PII, no payment data, no booking endpoint.
+- **Rejected for the pilot:** OAuth, magic links, per-user plan ownership. Adding them later is a product change, not a config toggle.
+
+### 3.10 Deployment — two services
+
+- **Frontend:** Vercel, existing project, existing domain.
+- **Backend:** a Docker container on Render/Fly/Railway with:
+  - `/health` returning `{"status":"ok"}`.
+  - one always-available instance if the free tier sleeps too aggressively; otherwise accept the first-request cold start.
+  - a host request timeout above the longest model call (ideally 300 s). If the host caps requests below that, plan generation must move to a background job before cutover.
+- **Environment:**
+  - Next server: `PYTHON_API_URL`, `INTERNAL_API_TOKEN`; no model, hotel or Supabase keys.
+  - Python: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `MODEL_API_KEY`, `MODEL_ID`, `MODEL_BASE_URL`, `HOTEL_API_KEY`, `HOTEL_API_BASE_URL`, `INTERNAL_API_TOKEN`, optional `SENTRY_DSN`.
+- **Release order:** deploy Python, verify `/health` and one read-only endpoint, then deploy Next. Keep the previous Vercel deployment as rollback.
+- **Rejected:** a monorepo deploy that rebuilds both on every push without separate health checks; one host running Next and Python under a process manager (more moving parts than two managed services).
+
+### 3.11 Observability
+
+- **Choice:** structured JSON logs with `request_id`, route, duration and upstream status; no plan text, no API keys. One `X-Request-ID` generated in Next, forwarded to Python and returned in errors.
+- **Later:** Sentry for both services. For the pilot, logs plus the existing generic failure message are enough.
+- **Rejected:** a full tracing stack for 100 users.
+
+### 3.12 Testing
+
+- **Python:** `pytest` + `pytest-asyncio`; `respx` to mock Nuitee/Open-Meteo/model HTTP. Unit tests for date rules, occupancy, currency/budget filtering, recommendation, normalisation, label check, workbook and PDF builders.
+- **Contract:** validate the OpenAPI schema in CI; a checked-in fixture for each endpoint response.
+- **Frontend:** the existing Node unit tests stay for pure UI helpers; Playwright covers the form, hotel list, gallery, prebook and both downloads against a running Python service or recorded fixtures.
+- **Live smoke:** one script that calls places → rates → details → prebook and one that creates a plan with the real sandbox/model, printing counts and prices to `WORKLOG.md`.
+- **No booking test exists**, deliberately.
+
+---
+
+## 4. API surface
+
+All endpoints are under `/api/v1` and return JSON, except the two export endpoints.
+
+| Method | Path | Purpose | Key rules |
+|---|---|---|---|
+| GET | `/health` | Liveness | 200, no DB/upstream call |
+| GET | `/places?q=` | Nuitee type-ahead | Query length ≥ 2; max 8; fallback to Open-Meteo geocoding with empty `placeId` |
+| POST | `/plans` | Create a plan | Pydantic validation; weather; one model call; Supabase insert; returns `{id}` |
+| GET | `/plans?limit=20` | Recent plans | Newest first; bounded limit |
+| GET | `/plans/{id}` | One plan | 404 when missing |
+| POST | `/hotels/search` | Live rates | `placeId`, dates, occupancy, nationality, currency, purpose; returns ≤10 offers |
+| GET | `/hotels/{hotelId}/photos` | Hotel/room photos | Cap 12 + 4; supplier-host check; Nuitee URLs only |
+| POST | `/plans/{id}/hotel` | Prebook + save selected offer | Verifies offer; refuses currency mismatch; stores snapshot |
+| GET | `/plans/{id}/exports/xlsx` | Excel | Text-only, hotel block, notes; no IDs |
+| GET | `/plans/{id}/exports/pdf` | PDF | A4, one hotel photo/placeholder, labels; no IDs |
+
+**Examples**
+
+```json
+POST /api/v1/hotels/search
+{
+  "placeId": "ChIJD7fiBh9u5kcRYJSMaMOCCwQ",
+  "start": "2027-02-12",
+  "end": "2027-02-14",
+  "adults": 2,
+  "childrenAges": [],
+  "rooms": 1,
+  "nationality": "IN",
+  "purpose": "leisure",
+  "currency": "INR"
+}
+```
+
+The response keeps the current `HotelOffer` fields: `hotelId`, `name`, `address`, `stars`, `rating`, `photoUrl`, `roomName`, `roomId`, `mappedRoomIds`, `total`, `perNight`, `nights`, `currency`, `taxes`, `searchedAt`, `offerId`.
+
+---
+
+## 5. Data model
+
+The existing `public.plans` table is reused without a rewrite:
+
+`id`, `created_at`, `place`, `country`, `place_id`, `lat`, `lon`, `timezone`, `start_date`, `end_date`, `preference`, `source`, `plan` (jsonb), `adults`, `children_ages`, `rooms`, `purpose`, `preferences` (jsonb), `nationality`, `currency`, `budget_min`, `budget_max`, `hotel` (jsonb).
+
+- `plan.days[].cost` is the daily estimate in the plan currency.
+- `hotel` holds the selected offer snapshot, including supplier IDs. Supplier IDs stay in the database and are never rendered in the UI or downloads.
+- Python owns inserts/updates. The frontend has no database credentials.
+- The service-role key is server-side only. No anon policies are added for this flow.
+
+---
+
+## 6. Frontend changes
+
+1. Remove `app/actions.ts` and the direct Supabase read in `app/page.tsx`.
+2. Add `lib/api.ts` with typed calls to the BFF, and `app/api/backend/[...path]/route.ts` to proxy to Python.
+3. Server component: `GET ${PYTHON_API_URL}/api/v1/plans?limit=20` with `cache: "no-store"`.
+4. Form: call `POST /api/backend/plans`; keep the current sectioned UI and validation.
+5. Hotel section: call search, photos and `POST /plans/{id}/hotel`.
+6. Download links: same-origin `/api/backend/plans/{id}/exports/xlsx|pdf`; the BFF forwards `Content-Disposition`.
+7. Remove `NEXT_PUBLIC_SUPABASE_*`, `MODEL_*` and `HOTEL_*` from Vercel once cutover is verified.
+8. Keep the current CSS, fonts, dialog and responsive rules.
+
+---
+
+## 7. Free-tier and operational limits
+
+`UNVERIFIED` means the exact number was not read on 3 Dec 2026; check the provider page before relying on it.
+
+| Service | What matters | Risk |
+|---|---|---|
+| Vercel Hobby | 300 s function duration, cold starts | The BFF proxy adds a second hop; keep the Python call within the frontend function limit |
+| Python host | Free instance sleep/cold start, request timeout | **The main blocker risk:** verify its timeout exceeds the model call; otherwise use a job/poll design |
+| Supabase Free | Pauses after inactivity; 500 MB DB | Same known pause risk; no new tables |
+| Nuitee sandbox | Test data, not bookable; places billed per request on live | Existing sandbox note stays |
+| Model provider | Free quotas are per minute/day and can be exhausted | One retry only; surface the provider error as a 502/429 with a plain message |
+| Nuitee rates | Sandbox returns test inventory | No live key yet |
+| Python image | Container size includes ReportLab/OpenPyXL | Keep the image slim (`python:3.12-slim`) |
+
+---
+
+## 8. Migration map — current code to Python
+
+| Current | New home |
+|---|---|
+| `app/actions.ts` (`createPlan`, `verifyHotel`) | `routers/plans.py`, `routers/hotels.py` |
+| `lib/nuitee.ts` | `services/nuitee.py` |
+| `lib/geo.ts`, `lib/weather.ts` | `services/geo.py`, `services/weather.py` |
+| `lib/generate.ts`, `lib/plan.ts` | `services/llm.py`, `schemas/plan.py` |
+| `lib/hotel.ts`, `lib/money.ts`, `lib/input.ts` | `services/hotels.py`, `schemas/hotel.py`, `core/money.py` |
+| `lib/export.ts` | `services/export_xlsx.py`, `services/export_pdf.py` |
+| `lib/supabase.ts`, `lib/screen.ts` | `repositories/plans.py` |
+| `app/api/locations`, `hotels/*`, `export/*` | FastAPI routers; Next keeps only the BFF proxy |
+| `components/PlanForm.tsx`, `PlanView.tsx`, `HotelSection.tsx`, `PhotoGallery.tsx` | Stay in Next; data calls switch to the API client |
+
+---
+
+## 9. Decisions most expensive to reverse
+
+| Decision | Why it is expensive to undo |
+|---|---|
+| **The REST contract** | The UI, both exports and every stored plan depend on it. Version it and keep the shapes stable. |
+| **Python owns Supabase writes** | Moving the data path back or to another owner needs a migration and a dual-write window. |
+| **BFF instead of direct browser calls** | Switching to direct calls exposes the Python host and requires CORS, browser rate limits and a public URL. |
+| **PDF/Excel generated in Python** | Moving document generation later changes byte output, fonts and download routes. |
+| **No user auth (pilot)** | Adding ownership later requires a users table and a backfill; anonymous plans cannot be claimed. Accepted for the pilot. |
+
+The runner-up is the **host timeout**: if the chosen Python host cannot hold a 120 s model call, background jobs become a rewrite of the request flow. Verify this before building the cutover.
+
+---
+
+## 10. What I would verify before calling it production-ready
+
+- `curl /health` → 200; `/openapi.json` includes every route.
+- One live places call, one rates call, one details call and one prebook, with the sandbox key.
+- One real plan created in INR with a budget range; the daily figures and hotel prices use INR.
+- The gallery returns 12 hotel + mapped-room photos; the dialog opens, closes and restores focus at 375 px.
+- Both exports open: Excel has both sheets and the hotel block; the PDF has the photo/placeholder, all days, labels and no supplier IDs.
+- The frontend bundle contains no model, hotel or Supabase service key.
+- `pytest` and `npm test` pass; the Next build passes.
+- The live URL works with Python reachable, and a Python outage produces a labelled error without breaking the page.
+- The previous Vercel deployment is available as rollback.

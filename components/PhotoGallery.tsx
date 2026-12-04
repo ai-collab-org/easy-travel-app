@@ -56,7 +56,7 @@ export default function PhotoGallery({
     let alive = true;
     setLoading(true);
     setError(null);
-    fetch(`/api/hotels/photos?hotelId=${encodeURIComponent(hotelId)}`)
+    fetch(`/api/backend/hotels/${encodeURIComponent(hotelId)}/photos`)
       .then(async (res) => {
         const json = (await res.json()) as PhotosResponse;
         if (!res.ok) throw new Error(json.error ?? "Photos unavailable");

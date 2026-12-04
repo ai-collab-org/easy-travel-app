@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { createPlan } from "@/app/actions";
+import { apiCreatePlan } from "@/lib/api";
 import { horizonEnd } from "@/lib/dates";
 import { splitOccupancies } from "@/lib/input";
 import { CURRENCIES } from "@/lib/money";
@@ -82,7 +82,7 @@ export default function PlanForm() {
       const controller = new AbortController();
       abort.current = controller;
       try {
-        const res = await fetch(`/api/locations?q=${encodeURIComponent(q)}`, {
+        const res = await fetch(`/api/backend/places?q=${encodeURIComponent(q)}`, {
           signal: controller.signal,
         });
         const json = (await res.json()) as { results?: Place[] };
@@ -148,7 +148,7 @@ export default function PlanForm() {
     }
     setPending(true);
     try {
-      const result = await createPlan({
+      const result = await apiCreatePlan({
         place: {
           placeId: place.placeId,
           name: place.name,

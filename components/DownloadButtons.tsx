@@ -1,15 +1,16 @@
 "use client";
 
 import { useState } from "react";
+import { exportHref } from "@/lib/api";
 
 export default function DownloadButtons({ planId }: { planId: string }) {
   const [selected, setSelected] = useState<"xlsx" | "pdf" | null>(null);
 
   return (
-    <div className="plan-downloads" aria-label="Download this plan">
+    <div className="plan-downloads" id="downloads" aria-label="Download this plan">
       <a
         className={`btn ${selected === "xlsx" ? "btn-selected" : "btn-ghost"}`}
-        href={`/api/export/${planId}?format=xlsx`}
+        href={exportHref(planId, "xlsx")}
         aria-current={selected === "xlsx" ? "true" : undefined}
         onClick={() => setSelected("xlsx")}
       >
@@ -17,7 +18,7 @@ export default function DownloadButtons({ planId }: { planId: string }) {
       </a>
       <a
         className={`btn ${selected === "pdf" ? "btn-selected" : "btn-ghost"}`}
-        href={`/api/export/${planId}?format=pdf`}
+        href={exportHref(planId, "pdf")}
         aria-current={selected === "pdf" ? "true" : undefined}
         onClick={() => setSelected("pdf")}
       >
