@@ -1,34 +1,269 @@
 # Travio — Easy Travel AI Agent App
 
-Next.js frontend + FastAPI backend. The PRD is `PRD.md`; the split architecture is
-`TECH-STACK-WITH-PYTHON.md` and `IMPLEMENTATION-PLAN-WITH-PYTHON.md`.
+Travio is a travel-planning app with a **Next.js / TypeScript frontend** and a
+**Python / FastAPI backend**. The browser talks only to Next.js; Next forwards
+API calls to FastAPI through a server-side BFF.
 
-## Local run
+```mermaid
+flowchart LR
+  B[Browser<br/>Next.js UI] -->|same-origin /api/backend/*| N[Next.js<br/>dev server :3001]
+  N -->|REST + X-Internal-Token| P[FastAPI<br/>:8000]
+  P --> S[(Supabase Postgres)]
+  P --> H[Nuitee / LiteAPI]
+  P --> W[Open-Meteo]
+  P --> M[LLM provider]
+```
 
-Terminal 1 — Python API:
+- Frontend: `app/`, `components/`, `lib/` (Next.js App Router, React, TypeScript)
+- Backend: `backend/app/` (FastAPI, Pydantic, httpx)
+- Product and architecture docs: `PRD.md`, `TECH-STACK-WITH-PYTHON.md`,
+  `IMPLEMENTATION-PLAN-WITH-PYTHON.md`
+
+---
+
+## 1. Prerequisites
+
+| Tool | Version used by this project | Notes |
+| --- | --- | --- |
+| Python | 3.12 (`backend/.python-version`) | FastAPI backend |
+| [uv](https://docs.astral.sh/uv/) | 0.8.x | Creates the backend virtualenv and installs packages |
+| Node.js + npm | Node 25 / npm 11 (any current LTS works) | Next.js frontend |
+| Supabase project | — | Stores the `plans` table |
+| LLM API key | DeepSeek by default | Any OpenAI-compatible endpoint works |
+| LiteAPI / Nuitee key | — | Sandbox keys start with `sand_` |
+
+You also need outbound internet access for the LLM, hotel and weather calls.
+Without provider keys the app starts, but plan generation and hotel search will
+fail with upstream errors.
+
+---
+
+## 2. Quick start
+
+Run the two services in separate terminals. Backend first.
+
+### Terminal 1 — Python API (port 8000)
 
 ```bash
 cd backend
 uv venv .venv --python 3.12
 uv pip install -r requirements.txt --python .venv/bin/python
-cp .env.example .env   # fill the keys
+cp .env.example .env        # then fill in the values, see below
 PYTHONPATH=. .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Terminal 2 — Next.js:
+### Terminal 2 — Next.js frontend (port 3001)
+
+```bash
+npm install                 # first time only
+npm run dev -- --port 3001
+```
+
+Open <http://localhost:3001>.
+
+> The backend must already be running on port 8000 when the frontend starts,
+> otherwise the first page render shows a "backend not reachable" message.
+> It reconnects on the next request once the backend is up.
+
+---
+
+## 3. Backend setup (`backend/`)
+
+### 3.1 Environment variables
+
+Create `backend/.env` from the checked-in template:
+
+```bash
+cd backend
+cp .env.example .env
+```
+
+| Variable | Required | Default / example | Purpose |
+| --- | --- | --- | --- |
+| `SUPABASE_URL` | Yes | `https://xxxx.supabase.co` | Supabase project URL |
+| `SUPABASE_KEY` | Yes | — | Supabase key used server-side for `plans` reads/writes |
+| `MODEL_API_KEY` | Yes* | — | LLM provider API key |
+| `MODEL_ID` | No | `deepseek-chat` | Model name |
+| `MODEL_BASE_URL` | No | `https://api.deepseek.com/v1` | OpenAI-compatible base URL |
+| `HOTEL_API_KEY` | Yes* | — | LiteAPI/Nuitee key; sandbox keys start with `sand_` |
+| `HOTEL_API_BASE_URL` | No | `https://api.liteapi.travel/v3.0` | Hotel supplier base URL |
+| `INTERNAL_API_TOKEN` | Yes | — | Shared secret between Next.js and FastAPI. **Must match the frontend value.** |
+| `CORS_ORIGINS` | No | `http://localhost:3001` | Only used if a browser calls FastAPI directly |
+
+\* Required for plan generation / hotel search respectively. The server boots
+without them, but those features will return upstream errors.
+
+`backend/.env` is gitignored. Never commit it or paste its values into client-side
+code.
+
+### 3.2 Install and run
+
+```bash
+cd backend
+uv venv .venv --python 3.12
+uv pip install -r requirements.txt --python .venv/bin/python
+PYTHONPATH=. .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+`PYTHONPATH=.` is required because the app is imported as `app.main:app`.
+
+### 3.3 Verify the backend
+
+```bash
+curl http://127.0.0.1:8000/health
+# {"status":"ok"}
+
+curl -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8000/openapi.json
+# 200
+```
+
+- Health: <http://127.0.0.1:8000/health>
+- OpenAPI docs: <http://127.0.0.1:8000/docs>
+- All `/api/v1/*` routes except `/api/v1/health` require the header
+  `X-Internal-Token: <INTERNAL_API_TOKEN>`. Calling them without it returns `401`.
+  The Next.js BFF adds this header for you.
+
+---
+
+## 4. Frontend setup (root)
+
+### 4.1 Environment variables
+
+Create a `.env.local` in the project root (gitignored):
+
+```bash
+PYTHON_API_URL=http://127.0.0.1:8000
+INTERNAL_API_TOKEN=the-same-value-as-backend-.env
+NEXT_PUBLIC_HOTEL_SANDBOX=1
+```
+
+| Variable | Required | Purpose |
+| --- | --- | --- |
+| `PYTHON_API_URL` | Yes | Base URL of the FastAPI service |
+| `INTERNAL_API_TOKEN` | Yes | Forwarded to FastAPI as `X-Internal-Token`; must match `backend/.env` |
+| `NEXT_PUBLIC_HOTEL_SANDBOX` | No | `1` (default) labels hotel results as sandbox; set `0` for live data |
+
+The Next.js process does **not** need Supabase, model or hotel keys. Those live
+only in `backend/.env`; `INTERNAL_API_TOKEN` is the only shared value.
+
+### 4.2 Install and run
 
 ```bash
 npm install
 npm run dev -- --port 3001
 ```
 
-Open http://localhost:3001.
+Open <http://localhost:3001>. Next.js proxies browser requests:
 
-The frontend talks only to `/api/backend/*` (Next BFF), which forwards to
-`PYTHON_API_URL` with `INTERNAL_API_TOKEN`. Model, Nuitee and Supabase keys belong
-in `backend/.env`, never in the Next environment.
+| Browser calls | Next.js forwards to |
+| --- | --- |
+| `/api/backend/health` | `GET {PYTHON_API_URL}/health` |
+| `/api/backend/places?q=Paris` | `GET {PYTHON_API_URL}/api/v1/places?q=Paris` |
+| `/api/backend/plans` | `GET/POST {PYTHON_API_URL}/api/v1/plans` |
+| `/api/backend/hotels/search` | `POST {PYTHON_API_URL}/api/v1/hotels/search` |
+| `/api/backend/plans/{id}/exports/xlsx` | `GET .../exports/xlsx` (download streamed back) |
 
-## Brand asset
+---
 
-Place the supplied logo at `public/brand/travio-logo.png`; the header falls back
-to a Travio wordmark until that file exists.
+## 5. Verify the full stack
+
+With both services running:
+
+```bash
+curl -s http://127.0.0.1:8000/health
+# {"status":"ok"}
+
+curl -s -o /dev/null -w "%{http_code}\n" http://localhost:3001/api/backend/health
+# 200
+
+curl -s -o /dev/null -w "%{http_code}\n" "http://localhost:3001/api/backend/plans?limit=5"
+# 200 (requires valid Supabase env + matching INTERNAL_API_TOKEN)
+
+curl -s "http://localhost:3001/api/backend/places?q=Paris"
+# {"results":[...]}  (requires outbound internet)
+```
+
+Then in the browser at <http://localhost:3001>:
+
+1. Search for a destination and fill in the trip form.
+2. Generate a plan. This exercises the LLM + Supabase.
+3. Search hotels. This exercises LiteAPI/Nuitee.
+4. Download the Excel and PDF exports.
+
+The last two steps need valid provider keys; a `502`/`429` there means the
+upstream provider rejected the request, not that local setup is wrong.
+
+---
+
+## 6. Tests and checks
+
+Backend:
+
+```bash
+cd backend
+PYTHONPATH=. .venv/bin/python -m pytest -q
+# 5 passed
+```
+
+Frontend:
+
+```bash
+npm test          # Node unit tests in tests/
+npm run typecheck # tsc --noEmit
+npm run build     # production build
+```
+
+---
+
+## 7. Project layout
+
+```
+app/                  Next.js App Router pages and API routes
+  api/backend/[...path]/route.ts   BFF proxy to FastAPI
+components/           Plan form, plan view, hotel section, gallery, downloads
+lib/                  Frontend API client, formatting and helpers
+backend/
+  app/main.py         FastAPI app and routes
+  app/config.py       Environment loading
+  app/models.py       Pydantic request/response models
+  app/plan_service.py Plan generation orchestration
+  app/nuitee.py       Hotel search, photos, prebook
+  app/repo.py         Supabase REST repository
+  app/exports.py      Excel and PDF builders
+  tests/              pytest suite
+scripts/              Browser/Playwright check scripts and screenshots
+PRD.md                Product requirements
+TECH-STACK-WITH-PYTHON.md        Split-architecture decisions
+IMPLEMENTATION-PLAN-WITH-PYTHON.md  Build plan
+```
+
+---
+
+## 8. Troubleshooting
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| `401 Unauthorized` from FastAPI | `INTERNAL_API_TOKEN` missing or mismatched | Put the same value in `backend/.env` and root `.env.local`, restart both |
+| `502 The Python backend did not respond.` | `PYTHON_API_URL` wrong, or FastAPI not running | Start FastAPI on `127.0.0.1:8000`; check `curl http://127.0.0.1:8000/health` |
+| `PYTHON_API_URL is not set.` | Root `.env.local` missing the key | Add it and restart `npm run dev` |
+| Plan generation fails with an upstream error | Bad/expired `MODEL_API_KEY`, quota hit | Check the backend log and provider dashboard |
+| Hotel search fails or returns nothing | Missing/invalid `HOTEL_API_KEY` | Use a LiteAPI/Nuitee key; sandbox keys start with `sand_` |
+| Supabase read/write errors | `SUPABASE_URL` / `SUPABASE_KEY` wrong, or project paused | Verify the project is active and the key is valid |
+| `ModuleNotFoundError: app` | Started uvicorn without the project path | Prefix with `PYTHONPATH=.` from `backend/` |
+| Port already in use | Another process on 8000 or 3001 | Stop it, or use another port and update `PYTHON_API_URL` / the frontend URL accordingly |
+| Downloads return 404 | Plan ID missing or the BFF path is wrong | Use the app's download buttons; they target `/api/backend/plans/{id}/exports/{format}` |
+
+Backend logs appear in the uvicorn terminal; Next.js logs appear in the
+`npm run dev` terminal. Read the full error before changing environment values.
+
+---
+
+## 9. Security notes
+
+- `backend/.env` and root `.env.local` are gitignored. Keep them that way.
+- Model, hotel and Supabase keys are server-side only. They are never sent to the
+  browser; only Next.js and FastAPI read them.
+- `INTERNAL_API_TOKEN` is a service-to-service guard, not user authentication.
+  This pilot has no accounts or login.
+- Do not add `NEXT_PUBLIC_` prefixes to secrets; anything with that prefix is
+  shipped to the browser.
