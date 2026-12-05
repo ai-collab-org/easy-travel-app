@@ -159,7 +159,32 @@ export default function PlanView({ row }: { row: PlanRow }) {
 
                 <div>
                   <h3 className="label">Moving around</h3>
-                  <p className="body-text">{day.travelTime}</p>
+                  <p className="body-text">
+                    {day.travelTime}
+                    {day.actualTravelTime ? (
+                      <span>
+                        {" "}
+                        <strong className="text-accent">
+                          ({Math.round(day.actualTravelTime)} mins real)
+                        </strong>
+                      </span>
+                    ) : null}
+                  </p>
+                  {day.commuteType ? (
+                    <p className="body-text" style={{ fontSize: "0.85rem", opacity: 0.8 }}>
+                      Mode: {day.commuteType === "car" ? "🚗 Car" : "✈️ Flight + Rent"}
+                    </p>
+                  ) : null}
+                  {day.routeUrl ? (
+                    <a
+                      className="route-link"
+                      href={day.routeUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      Open the best route in Google Maps
+                    </a>
+                  ) : null}
                 </div>
 
                 <div>
