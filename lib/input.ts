@@ -25,6 +25,8 @@ export const CreatePlanInputSchema = z.object({
   place: PlaceInputSchema,
   start: z.string(),
   end: z.string(),
+  startLocation: z.string().trim().optional().default(""),
+  commuteMode: z.enum(["car", "fly_then_rent"]).optional().default("car"),
   adults: z.number().int().min(1).max(9),
   childrenAges: z.array(z.number().int().min(0).max(17)).max(8),
   rooms: z.number().int().min(1).max(5),

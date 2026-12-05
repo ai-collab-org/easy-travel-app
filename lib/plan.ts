@@ -15,6 +15,9 @@ export const DaySchema = z.object({
   travelTime: z.string().min(1),
   cost: z.number().positive(),
   sightseeing: z.string().min(1),
+  commuteType: z.enum(["car", "fly_then_rent"]).nullable().optional(),
+  actualTravelTime: z.number().int().min(0).nullable().optional(),
+  routeUrl: z.string().url().nullable().optional(),
 });
 
 export const PlanSchema = z.object({
