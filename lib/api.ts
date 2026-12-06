@@ -96,3 +96,50 @@ export async function apiVerifyHotel(
 export function exportHref(planId: string, format: "xlsx" | "pdf"): string {
   return `/api/backend/plans/${planId}/exports/${format}`;
 }
+
+export type AgentEvent =
+  | { type: "run_started"; message?: string }
+  | { type: "tool_started"; tool: string; args?: Record<string, unknown> }
+  | { type: "tool_result"; tool: string; status: "ok" | "error"; summary: string }
+  | { type: "plan_ready"; plan: unknown }
+  | { type: "partial_plan"; plan: unknown; message?: string }
+  | { type: "error"; message: string };
+
+export async function streamAgentRun(
+  input: unknown,
+  onEvent: (event: AgentEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const res = await fetch("/api/backend/plans/stream", {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "text/event-stream" },
+    body: JSON.stringify(input),
+    signal,
+  });
+  if (!res.ok || !res.body) {
+    throw new Error(await readError(res));
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const chunks = buffer.split("\n\n");
+    buffer = chunks.pop() ?? "";
+    for (const chunk of chunks) {
+      const data = chunk
+        .split("\n")
+        .filter((line) => line.startsWith("data:"))
+        .map((line) => line.slice(5).trim())
+        .join("");
+      if (!data) continue;
+      try {
+        onEvent(JSON.parse(data) as AgentEvent);
+      } catch {
+        /* ignore malformed heartbeat */
+      }
+    }
+  }
+}

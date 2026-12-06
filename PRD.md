@@ -1,12 +1,14 @@
 # PRD — Travio
 
-**Status: DRAFT** · Owner: member · Written: 26 November 2026 · Rev 12, 3 December 2026 (Travio name/logo and the Travelocity-inspired interface direction added — Q38–Q39 recorded; no open decisions)
+**Status: DRAFT** · Owner: member · Written: 26 November 2026 · Rev 13, 5 December 2026 (LLM-driven weather/hotel research loop added — Q40–Q43 recorded; no open decisions)
 
 This document answers exactly one question: **what are we building, and for whom.** It does not answer how.
 
 > **Amendment, 26 Nov 2026 (after the build instruction).** The member asked for the plan to be kept in Supabase so it is still on screen after a refresh, using the publishable browser key. That reverses Q4's "download only, nothing stored" and the stateless decision the tech stack called the most expensive to reverse. Everything else here stands. Recorded as **D21**; §2 Q4 and §5 are annotated, and §4 item 9 now includes the stored copy.
 
 > **Amendment, 1 Dec 2026 (real-time hotels and structured trip inputs).** The member asked for live hotel prices and availability from Nuitee Connect, and for the form to collect travellers (adults and children with ages), rooms, work/leisure purpose, preference checkboxes and nationality — with **no free-text preference**. This supersedes Q2's "weather only", Q8's tier-only hotel, Q15b's accommodation-inclusive daily figure, and Q3b's free-text preference. Hotels now come from live Nuitee offers for the whole stay; the traveller selects one, and Prebook verifies the final price. **Booking and payment remain out of scope (Q22).** Decisions recorded as **Q16–Q26** and **D22–D32**; affected sections are annotated below. The sandbox key supplied by the member was tested on 1 Dec and all four endpoints in the requested flow returned 200 (see `TECH-STACK.md` §9).
+
+> **Amendment, 5 Dec 2026 (agentic research loop).** The member asked for the LLM to decide the total research tool calls, including weather and hotel APIs. This changes the orchestration: the model emits `tool_calls`, FastAPI validates and executes them, and the results return to the model until a bounded loop produces the plan. Tools are research-only (`resolve_place`, `get_weather`, `search_hotels`); Prebook and booking remain user actions. The destination stays a user-selected place. The run is autonomous with a live SSE activity trace; the model may recommend a hotel from live offers, but the traveller still selects and verifies the price. Decisions recorded as **Q40–Q43** and **D47–D50**. Implementation was completed locally on 5 Dec; the safety/audit pass remains.
 
 > **Amendment, 3 Dec 2026 (Travio name, logo and interface revamp).** The member supplied the product name **Travio**, a logo — navy globe with a gold paper plane and the Travio wordmark — and a visual reference, the Travelocity Canada search/results screen. This supersedes Q12's "Easy Travel AI Agent App" and sets the interface direction: a dense navy utility header, a search-style planning bar, a left trip-summary rail and horizontal hotel result cards on a white/off-white canvas. It is a **layout and brand reference only**: no Travelocity trademark, copy, member pricing, hearts/favourites, map inventory, "300+ properties" claim or booking flow is introduced. Decisions recorded as **Q38–Q39** and **D45–D46**; §9 records the tokens and layout rules.
 
@@ -20,7 +22,7 @@ This document answers exactly one question: **what are we building, and for whom
 
 **A note on wording.** Your idea is quoted verbatim in §1, including the product words inside it. Outside quotation marks this document names no technology. The product name is **Travio** (Q38).
 
-**Decided:** Q1 traveler · Q2 weather + live hotel rates/availability (amended 1 Dec) · Q3b type-ahead location; only location and dates mandatory · Q4 download + Supabase storage · Q5 day-by-day with meals, travel time, estimated non-hotel costs · Q6 one destination · Q7 weather gap → plan continues with a note; total generation failure → generic error, no plan · Q8b sightseeing as generated prose · Q9 current-to-future dates, ≤ 1 month, ≤ next 2 years · Q11 wording chosen by the assistant · Q12 product name **Travio** · Q13 regenerate only · Q15 currency (amended by Q34) · Q16 child ages · Q17 rooms auto-split · Q18 preference checkboxes · Q19 purpose affects plan and hotels · Q20 one live hotel per trip · Q21 real price display · Q22 prebook verify only, no booking · Q23 nationality selector · Q24 sandbox for now · Q25 daily estimate excludes hotel · Q26 checkout day after end · Q27 on-demand hotel and room photos (12 + 4) · Q28 in-page photo popup · Q29 Excel or PDF, two buttons · Q30 A4 PDF with one hotel photo · Q31 text-only Excel with hotel details · Q32 no offer IDs or booking links in downloads · Q33 photo limits, lazy load and labelled failure · Q34 five-currency selector · Q35 neutral download buttons · Q36 daily spend in the plan currency · Q37 per-night budget range and best-value recommendation · Q38 Travio name and supplied logo · Q39 Travelocity-inspired layout without its features. *(Q8, Q15, Q15b and Q25's USD-only rule were superseded on 1 Dec / 2 Dec; Q12 was superseded on 3 Dec by Q38.)*
+**Decided:** Q1 traveler · Q2 weather + live hotel rates/availability (amended 1 Dec) · Q3b type-ahead location; only location and dates mandatory · Q4 download + Supabase storage · Q5 day-by-day with meals, travel time, estimated non-hotel costs · Q6 one destination · Q7 weather gap → plan continues with a note; total generation failure → generic error, no plan · Q8b sightseeing as generated prose · Q9 current-to-future dates, ≤ 1 month, ≤ next 2 years · Q11 wording chosen by the assistant · Q12 product name **Travio** · Q13 regenerate only · Q15 currency (amended by Q34) · Q16 child ages · Q17 rooms auto-split · Q18 preference checkboxes · Q19 purpose affects plan and hotels · Q20 one live hotel per trip · Q21 real price display · Q22 prebook verify only, no booking · Q23 nationality selector · Q24 sandbox for now · Q25 daily estimate excludes hotel · Q26 checkout day after end · Q27 on-demand hotel and room photos (12 + 4) · Q28 in-page photo popup · Q29 Excel or PDF, two buttons · Q30 A4 PDF with one hotel photo · Q31 text-only Excel with hotel details · Q32 no offer IDs or booking links in downloads · Q33 photo limits, lazy load and labelled failure · Q34 five-currency selector · Q35 neutral download buttons · Q36 daily spend in the plan currency · Q37 per-night budget range and best-value recommendation · Q38 Travio name and supplied logo · Q39 Travelocity-inspired layout without its features · Q40 LLM-driven bounded research loop · Q41 tool limits and partial plan · Q42 autonomous run with live trace, manual prebook · Q43 verified tool-calling model. *(Q8, Q15, Q15b and Q25's USD-only rule were superseded on 1 Dec / 2 Dec; Q12 was superseded on 3 Dec by Q38.)*
 **Nothing is open.** Every question and every flagged assumption is confirmed. What remains is supply: a sample itinerary (which fixes the per-day volume, A19) and the original Travio logo file in a usable resolution (A36).
 
 ---
@@ -102,7 +104,7 @@ Field validation for the two mandatory inputs stays specific (A16). Consequence,
 
 **Q19 — Purpose of travel → ITINERARY AND HOTEL RANKING.** One choice: Leisure or Work. Leisure favours later starts and central, high-rated hotels. Work favours efficient days, quieter hotels and notes workspace or late check-in only where the live hotel data supports it. The purpose never invents facts.
 
-**Q20 — Hotels → ONE HOTEL PER TRIP, CHOSEN BY THE TRAVELLER FROM LIVE OFFERS.** After the form, the app searches Nuitee for the destination, dates and occupancy and shows up to 10 live offers with photo, stars, rating, address and total stay price. The traveller selects one. Every day of the plan references that hotel; there is no model-invented hotel and no hotel tier. A plan can be generated before a hotel is chosen; the hotel appears as "not selected yet" until chosen.
+**Q20 — Hotels → ONE HOTEL PER TRIP, FROM LIVE OFFERS; THE TRAVELLER SELECTS AND VERIFIES.** The hotel search is now one of the agent's tools (Q40). Its real offers are shown with photo, stars, rating, address and total stay price; the LLM may mark one as its recommendation, but the traveller still selects it and clicks **Select & verify price**. Every day of the plan references that hotel; there is no model-invented hotel and no hotel tier. A plan can be generated before a hotel is chosen; the hotel appears as "not selected yet" until chosen.
 
 **Q21 — Hotel price display → STAY TOTAL + PER NIGHT, IN THE CHOSEN CURRENCY.** The main figure is the Nuitee `retailRate.total` for all rooms and the whole stay, in the currency chosen for the trip (Q34). Beneath it: "about X per night", computed from the same total and night count and labelled as an average. A line states taxes/fees exactly as returned by Nuitee. **The app never converts**: Nuitee is asked for the chosen currency; if it cannot return that currency, no price is shown.
 
@@ -147,6 +149,14 @@ Field validation for the two mandatory inputs stays specific (A16). Consequence,
 
 **Q39 — Interface direction → TRAVELOCITY-STYLE SEARCH/RESULTS DENSITY, ADAPTED TO THIS PRODUCT.** The page takes the *layout language* of the supplied Travelocity screen, not its content: a navy utility header with the logo, a white search-style planning bar, a left rail for the trip summary and budget, and a right column of horizontal hotel result cards with the photo left, details middle and price right. On a laptop the rail is sticky; at 375 px everything is one column. It does not add a map, favourites, member discounts, "300+ properties", property-name search, home listings or a booking flow, because none of those are in scope. The full tokens and layout rules are in §9.
 
+**Q40 — Research orchestration → MODEL-DRIVEN, BOUNDED TOOL LOOP.** The LLM decides which research tools to call and in what order: `resolve_place` (geocode the place the user selected), `get_weather` (Open-Meteo), and `search_hotels` (Nuitee rates + content). FastAPI remains the executor: the model emits structured tool calls, the app validates the arguments and calls the API, then returns the result for the next model turn. The model never holds an API key, never calls an arbitrary URL, and has no Prebook or booking tool. The destination remains a user-selected dropdown; the LLM cannot silently change dates, occupancy, currency, budget or place.
+
+**Q41 — Tool budget and failure → CAPS, PARTIAL PLAN, LABELLED ERRORS.** One run is capped at **6 model rounds, 8 tool calls, 2 hotel searches and 180 seconds**. On the cap, the app keeps the validated partial plan/weather/hotel findings, labels it "Research stopped at the tool limit", and offers retry — it does not present an unvalidated blob. A failed tool is a labelled step; the model may retry once or continue without it. A model that cannot act within the caps is a failed run, not an infinite loop.
+
+**Q42 — Agent UX → AUTONOMOUS RUN, LIVE TRACE, MANUAL PREBOOK.** Submitting the form starts the run and shows an activity timeline over SSE: place resolution, weather lookup, hotel searches, itinerary writing, with running/success/failure states. The traveller can cancel. Hotel results come from the agent's tool result; the existing cards, budget filter, photos and selection stay. An "AI recommendation" badge is allowed only when the LLM's hotel ID matches a real returned offer; otherwise the deterministic best-value badge is used. **Prebook is always a user click.** The trace is an expandable UI panel only and is not included in Excel/PDF. A manual "Search hotels again" remains as a fallback.
+
+**Q43 — Model requirement → VERIFIED TOOL CALLING, PINNED, WITH FALLBACK.** The agent model must pass a reliability harness: schema-valid tool arguments, correct tool choice, multi-turn use of results, stopping within the caps, error handling and resistance to instructions embedded in tool results. The model/version is pinned and recorded. The current DeepSeek path passed a two-turn smoke test (it returned a valid `get_weather` call and then used the result), but that is not sufficient for production. If the model misses the thresholds, switch models or keep the deterministic pipeline for that run; do not build the UI on an unverified model.
+
 ---
 
 ## 3. Who this is for
@@ -172,7 +182,7 @@ Field validation for the two mandatory inputs stays specific (A16). Consequence,
 1. One screen with a location type-ahead, a date picker, adults, children (with one age picker per child), rooms, work/leisure, preference checkboxes (interests + pace), and a nationality selector. No free-text preference exists.
 2. Validation refusing a submission missing location, dates, adult count, a child age, or a nationality, with a specific reason for each; refusing parties over 5 rooms or 9 guests; dates outside Q9's window are refused. Interests and pace are optional.
 3. A live weather lookup for the selected location and every date inside the live forecast window; dates beyond it are a labelled gap (Q7), not an error.
-4. A live Nuitee hotel search for the destination, stay dates and occupancy, showing up to 10 offers with photo, stars, rating, address and total stay price in the chosen currency; the list is filtered to the traveller's optional nightly range, one in-range hotel is marked best value, and the traveller selects one. One hotel per trip (Q20, Q37).
+4. An agent-driven live Nuitee hotel search for the destination, stay dates and occupancy, showing up to 10 offers with photo, stars, rating, address and total stay price in the chosen currency; the list is filtered to the traveller's optional nightly range, one in-range hotel may be marked as the AI recommendation (validated against the tool result), and the traveller selects and verifies one. One hotel per trip (Q20, Q37, Q40, Q42).
 5. Real photos: up to 12 Nuitee hotel photos per gallery, loaded on demand, plus up to 4 photos of the selected offer's mapped room; every photo opens in an in-page modal with caption, previous/next, keyboard support and a close control (Q27, Q28, Q33).
 6. A Prebook verification of the selected offer, showing the final price and availability; if the price moved, the new price is shown with a plain note. No booking, no payment, no guest personal data (Q22).
 7. A day-by-day itinerary from the inputs plus whatever weather is available, using the assistant's knowledge for places and meals. Each day carries: meals, travel time, one estimated **non-hotel spend per person for that day in the chosen currency**, and generated sightseeing prose. The selected hotel applies to every day.
@@ -184,6 +194,7 @@ Field validation for the two mandatory inputs stays specific (A16). Consequence,
 13. A saved copy so the plan is still there after a refresh (26 Nov amendment), including the traveller's inputs, the chosen hotel snapshot and the verified price.
 14. Works on a phone, one column, including the hotel list, the photo gallery, the popup and the occupancy summary.
 15. The Travio brand and the Q39 layout direction: logo-led navy header, search-style planning bar, trip-summary rail, horizontal hotel cards and a consistent navy/gold/white palette across the screen and downloads.
+16. An agent activity timeline for a real run: tool steps with running/success/failure states, cancel, retry after a cap/failure, a partial-plan banner, and an expandable UI-only trace of tools, counts and timings (Q40–Q43).
 
 **Rules confirmed and now locked:**
 - A single-day range is allowed. The maximum is one calendar month from the start date. The horizon ends at the last day of the calendar year after next (A15, A17, A18). The hotel stay is the same range; checkout is the day after the end date (Q26).
@@ -232,6 +243,11 @@ This is the list to read back to the client.
 | Auto-selecting the recommended hotel | The best-value hotel gets a badge only; the traveller still selects and verifies (Q37). |
 | Changing the saved budget range without regenerating | Showing all offers is view-only; changing the saved range means a new plan (Q37). |
 | Operator dashboard or stored records | Q1 + Q4. |
+| An LLM that calls APIs directly | The model only emits tool calls; FastAPI executes and validates them (Q40). |
+| An autonomous Prebook/booking tool | Prebook stays a user click; no booking or payment tool exists (Q42). |
+| Arbitrary tool names, URLs or endpoints | Only the fixed research-tool registry is accepted (Q40, Q43). |
+| The LLM changing form values | Dates, occupancy, currency, budget and destination are locked to the form; invalid tool arguments are rejected (Q40). |
+| Tool trace in Excel/PDF | The trace is a UI-only diagnostic panel (Q42). |
 | A clone of Travelocity's content or features | The supplied screen is a **layout reference only** (Q39): no Travelocity logo, trademark, copy, member pricing, hearts, map inventory, property search, home listings, "300+ properties" claim or booking flow. |
 | Invented supply claims or ratings | The app shows only live Nuitee inventory and its own recommendations; no "300+ properties" or review count that Nuitee did not return. |
 | A map view or neighbourhood filters | Not in scope; the left rail is a trip summary, not a filter panel. |
@@ -256,6 +272,8 @@ This is the list to read back to the client.
 **Phase 6 — Nightly budget range and recommendation (added 2 Dec).** Optional min/max nightly fields in the form, saved with the plan in the chosen currency. The hotel list is filtered to the range, out-of-range offers are hidden behind a count and a view-only "Show all offers", and the best-value in-range hotel is badged. No in-range offers means a labelled nearest-offers state, never an invented hotel.
 
 **Phase 7 — Travio brand and interface revamp (added 3 Dec).** Apply Q38/Q39: save the supplied logo asset, add the navy header and reversed lockup, switch headings to the new sans pairing, restyle the form as a search-style planning bar, add the trip-summary rail and restyle hotel results as horizontal cards. The itinerary stays readable and the existing labels, photo dialog, downloads and 375 px behaviour remain intact. No new product features are added.
+
+**Phase 8 — Agentic research loop (added 5 Dec).** The LLM chooses the research tools; FastAPI executes `resolve_place`, `get_weather` and `search_hotels` under strict validation and the Q41 caps. The UI gets a live SSE activity timeline, cancel/retry, a partial-plan state, hotel offers from the agent, an AI recommendation badge constrained to real tool results, and a UI-only trace. Prebook and booking remain manual. The deterministic pipeline stays as a fallback until the model passes the Q43 harness.
 
 **Gate:** don't polish before Phase 1 has been run end to end and its output read. The hotel integration is proven against one real sandbox search before its UI is styled. The gallery is proven against one real hotel's photos before the popup is styled, and both files are opened and read before either download is called done.
 
@@ -292,6 +310,11 @@ Numbers are **proposed targets** (A9) until confirmed.
 25. **Brand consistency:** the visible name is **Travio** in the header, page title, PDF cover and Excel title; 0 "Easy Travel AI Agent App" strings remain on screen or in files; the supplied logo lockup is used without distortion, and its alt text is "Travio".
 26. **Visual direction:** at 1440 px the header is navy, the planning bar is white and search-shaped, the trip-summary rail is sticky and hotel cards are horizontal; at 375 px it is one column with no horizontal scroll and every control ≥ 44 px. Contrast pairs pass AA and are recorded.
 27. **Reference without invention:** 0 map, favourites, member discounts, "300+ properties", Travelocity logo or booking elements appear; 0 non-Nuitee ratings/review counts are shown.
+28. **Agent tool reliability:** in a 30-run harness, 100% of tool calls are schema-valid, ≥95% select the required tool, 100% stop within 6 rounds/8 calls/2 hotel searches, and 0 forbidden tools (prebook/book/arbitrary URL) are attempted.
+29. **Partial plan:** 10/10 forced cap runs return a labelled partial plan with what was gathered, never an unvalidated plan; retry starts a fresh capped run.
+30. **Agent trace:** 10/10 runs show a timeline with every executed call, status and duration; 0 supplier IDs or PII appear; the trace is absent from both downloads.
+31. **Agent safety:** 100% of prompt-injection fixtures in tool results are ignored; 0 form-value overrides; 0 automatic prebooks, bookings or payments.
+32. **Agent UI:** 10/10 SSE runs show ordered events and a final ready/partial/error state; cancel closes the run; a failed tool is a labelled step, not a dead page.
 
 ---
 
@@ -306,6 +329,8 @@ Nothing is waiting on a decision any more. These are supplies. (The selectable-l
 | Nuitee commercial terms | Confirm sandbox and live call pricing/limits and whether displaying Nuitee prices on a public demo is permitted. Sandbox was tested; the contract was not read. | member |
 | Weather data terms | Confirm the chosen free weather source's non-commercial term is acceptable for the intended use. Evaluation needs no account; monetising needs a paid licence. | member |
 | A filled-in sample itinerary | One example you would accept, in your words, with a per-person daily figure and a preference set. Acceptance test for Phase 1, and it fixes A19. | member |
+| Tool-calling model | Choose and verify a model that passes the Q43 harness; the current DeepSeek two-turn smoke test is not a production reliability result. | member |
+| SSE/timeout support | Confirm the Python host and Vercel function limits support the 180-second agent stream; otherwise use a job + polling/SSE fallback. | member |
 | Brand assets | The supplied Travio logo (original file, ideally SVG or ≥2× PNG) and a reversed white/gold lockup for the navy header. The palette is set in §9; font licences are Google Fonts. | member |
 | Five test users | A 30-minute slot for the completion and download checks. | member |
 
@@ -433,6 +458,10 @@ Answered items are recorded as decisions and stay in the list so nothing silentl
 - **D44 (was Q37) — In-range hotels only, hidden count + view-only "Show all offers", one best-value badge (rating ÷ price), nearest offers when none match, no auto-selection.** Confirmed 2 Dec.
 - **D45 (was Q38) — Product name Travio; supplied globe/plane/wordmark lockup; reversed lockup on navy; no distortion.** Confirmed 3 Dec.
 - **D46 (was Q39) — Travelocity-style density adapted to this product: navy header, search-style bar, summary rail, horizontal hotel cards; no Travelocity features or trademarks.** Confirmed 3 Dec.
+- **D47 (was Q40) — LLM-driven bounded research loop; FastAPI executes and validates fixed tools; no Prebook/booking tool.** Confirmed 5 Dec.
+- **D48 (was Q41) — 6 rounds / 8 calls / 2 hotel searches / 180 s; partial plan and labelled tool failures.** Confirmed 5 Dec.
+- **D49 (was Q42) — Autonomous run with live SSE timeline, cancel/retry, UI-only trace, validated AI hotel recommendation, manual Prebook.** Confirmed 5 Dec.
+- **D50 (was Q43) — Tool-capable model must pass a reliability harness; pin the model/version; deterministic fallback until then.** Confirmed 5 Dec.
 
 ### Assumptions still in force (recorded so they stay visible)
 
@@ -458,3 +487,6 @@ Answered items are recorded as decisions and stay in the list so nothing silentl
 - **A35 — "Best value" is a deterministic rule, not a quality claim.** It uses only the live rating and per-night price returned for the offers; hotels without a rating fall back to cheapest. The badge says "Best value in your range", never "best hotel" or "recommended by experts".
 - **A36 — Logo asset and licence.** The supplied Travio logo is a raster image from chat, not a vector file. The implementation must save the original without redrawing it, generate a reversed variant for the navy header, and keep a 2× PNG for retina. If the member supplies an SVG later, prefer it. The member confirms the logo is theirs to use.
 - **A37 — Travelocity is a layout reference, not a content or feature source.** The reference informs header, search-bar, rail and card density. It does not license Travelocity copy, marks, ratings, prices or inventory, and it does not add map, favourites, member pricing or booking features.
+- **A38 — Tool results are untrusted data.** Hotel names, descriptions and supplier text can contain instructions or malformed content. The agent labels them as data, truncates them, and never treats them as system/developer instructions.
+- **A39 — The trace is diagnostic, not customer copy.** It may show tool names, counts and timings, but no supplier IDs, API payloads, PII or raw hotel descriptions. It is not exported.
+- **A40 — Model tool-calling is not equal to tool reliability.** A successful single request does not prove schema fidelity, correct tool choice, multi-turn use, cap compliance or injection resistance; Q43's harness is the gate.

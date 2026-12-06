@@ -1,14 +1,16 @@
-# TECH-STACK-WITH-PYTHON — Easy Travel AI Agent App
+# TECH-STACK-WITH-PYTHON — Travio
 
-**Status:** DRAFT, v1 · Written 3 December 2026 · Inputs: `PRD.md` (Rev 11) and **100 users**.
-**Scope:** split the existing Next.js app into a Next.js/TypeScript frontend and a Python REST backend. The current `TECH-STACK.md` describes the still-running single-app architecture and remains the reference for the live site until cutover.
-**Implementation:** `IMPLEMENTATION-PLAN-WITH-PYTHON.md` (every step is **NOT STARTED**).
+**Status:** DRAFT, v6 · Written 3 December 2026 · Updated 5 December 2026 · Inputs: `PRD.md` (Rev 13) and **100 users**.
+**Scope:** Travio is a Next.js/TypeScript frontend plus a Python REST backend; the split is live at `https://travio-app-steel.vercel.app` with the API on Render. This revision adds the LLM-driven, bounded research loop.
+**Implementation:** `IMPLEMENTATION-PLAN-WITH-PYTHON.md` — Steps 1–10 are built; **Phase H is implemented locally through Step 15; Step 16 safety/audit remains**.
 
 This document answers one question: **what do we build the split version with, and why that?** Every choice is paired with the constraint that forced it. Where a choice is only a preference, it is labelled as one.
 
 > **Decision: pilot project, no user authentication.** The member accepts that plans are anonymous and the API is open to anyone who can reach it. This is a deliberate pilot trade-off, not an oversight. The mitigation is a Next.js server-side BFF plus rate limiting and provider spend caps. It is not a security boundary against a determined caller.
 
-> **Verified facts from the current build.** Nuitee sandbox endpoints (places, hotels, rates, prebook, hotel details) were exercised on 1 Dec 2026; the rates/prebook path works in INR, USD, CAD, AUD and EUR. Supabase `plans` holds 19 rows, including member-created plans, after the Phase G migration. The current Next app is live at `https://easy-travel-app-rouge.vercel.app`. Anything not verified here is marked `UNVERIFIED`.
+> **Amendment, 5 Dec 2026 (agentic research loop).** The LLM chooses the research tools; FastAPI executes a fixed registry (`resolve_place`, `get_weather`, `search_hotels`) with validated arguments and a 6-round/8-call/2-hotel-search/180-second cap. Results return to the model until the plan is ready or the cap produces a labelled partial plan. A UI-only trace is shown over SSE; Prebook stays manual. PRD Q40–Q43.
+
+> **Verified facts from the current build.** Nuitee sandbox endpoints (places, hotels, rates, prebook, hotel details) were exercised on 1 Dec 2026; rates/prebook work in INR, USD, CAD, AUD and EUR. The split is live at `https://travio-app-steel.vercel.app` with the Render API at `https://travio-api-3zmf.onrender.com`. The current DeepSeek model passed a two-turn tool-call smoke test on 5 Dec (valid `get_weather` call, then used the result), but not the full reliability harness. Anything not verified is marked `UNVERIFIED`.
 
 ---
 
@@ -33,15 +35,19 @@ This document answers one question: **what do we build the split version with, a
 | C9 | **Hotel facts must be live** (PRD Q20–Q22) | Invented names, prices or availability |
 | C10 | **No booking, payment or guest data** (PRD Q22) | Booking endpoints, payment SDKs, guest PII |
 | C11 | **Two deployables:** Next on Vercel, Python on a separate host | A single Next deployment owning all server logic |
+| C12 | **LLM chooses research tools; FastAPI executes** (PRD Q40) | LLM direct API calls, arbitrary endpoints, unbounded loops |
+| C13 | **Prebook and booking stay manual** (PRD Q42) | Agent prebook/booking tools |
+| C14 | **Trace is UI-only** (PRD Q42) | Supplier IDs/PII in Excel/PDF or logs |
 
 **Assumptions**
 
 - A1. The Python service can be reached over HTTPS from Vercel and, if the direct mode is chosen, from the browser.
-- A2. The chosen Python host allows a request to run long enough for one model call plus one hotel call. If it does not, plan generation must become a background job (a larger change).
+- A2. The chosen Python host allows a request to run long enough for the 180-second agent run and supports streaming. If it does not, use a background job + SSE subscription.
 - A3. The existing Supabase `plans` schema is the source of truth; the split does not add tables in the first cutover.
 - A4. Nuitee sandbox terms still permit this pilot; a live key is still required for real prices.
 - A5. There is no secret in the browser. The Python URL and service token live only in Next's server environment.
 - A6. The current Next implementation stays deployable until the Python flow passes the cutover checks; rollback is a Vercel redeploy, not a data migration.
+- A7. The agent model is verified for tool calling before Phase H UI work; a successful one-shot response is not proof.
 
 ---
 
@@ -54,7 +60,9 @@ flowchart LR
   P -->|service role| S[(Supabase Postgres)]
   P -->|places, rates, photos, prebook| H[Nuitee Connect]
   P -->|forecast + geocode| W[Open-Meteo]
-  P -->|one structured call| M[LLM provider]
+  P -->|tool schemas + results| M[LLM provider]
+  M -->|tool_calls| P
+  P -->|SSE events| N
   H -->|public photo URLs| B
   N -->|server-side fetch for SSR| P
 ```
@@ -64,9 +72,10 @@ flowchart LR
 1. The browser calls its own Next origin. No Python URL, key or CORS rule is needed in the browser.
 2. Next route handlers under `/api/backend/[...path]` forward the request to FastAPI with `X-Internal-Token`, a request ID and the original method/body. Binary responses are streamed through with their `Content-Type` and `Content-Disposition`.
 3. Next server components fetch `PYTHON_API_URL` directly for the initial page; they do not use the browser BFF.
-4. FastAPI owns all validation, Supabase reads/writes, model calls, Nuitee calls and document generation.
+4. FastAPI owns all validation, Supabase reads/writes, the tool loop, Nuitee calls and document generation. The model emits tool calls; it never calls an upstream directly.
 5. Hotel photos remain **direct supplier URLs in the browser**. Python returns whitelisted URLs, not image bytes, except for the single photo embedded in a PDF.
-6. Downloaded files are produced by Python and streamed back through the BFF.
+6. Agent events are streamed over SSE from FastAPI through the BFF; the final/partial plan is persisted.
+7. Downloaded files are produced by Python and streamed back through the BFF.
 
 **Why the BFF rather than direct browser → Python**
 
@@ -119,9 +128,10 @@ flowchart LR
 ### 3.5 Model — one OpenAI-compatible adapter
 
 - **Forced by:** C4 and the existing prompt/schema. The current app uses `deepseek-chat`; a Gemini key is available but its free-tier quota is separate and can be exhausted.
-- **Choice:** the official `openai` Python SDK with `base_url`, `api_key` and `model` from env. It works with DeepSeek and Gemini's OpenAI-compatible endpoint. Request JSON, strip price fragments, validate with Pydantic, and retry only on transport errors — never on a schema violation.
-- **Model choice:** configurable. `deepseek-chat` is the current working default; `gemini-3.5-flash-lite` is an option when quota is available. Do not hard-code a provider.
-- **Rejected:** one SDK per provider; a local model in the first cutover (extra host resources); streaming the itinerary (not needed for one call and complicates validation).
+- **Choice:** the official `openai` Python SDK with `base_url`, `api_key` and `model` from env, plus a tool-calling adapter that sends JSON schemas and handles `tool_calls` / `tool` messages. It works with DeepSeek and Gemini's OpenAI-compatible endpoint.
+- **Model choice:** configurable and pinned. The current `deepseek-chat` passed a two-turn smoke test; it must pass the Phase H harness before the UI is built. `gemini-3.5-flash-lite` is an option when quota is available. Do not hard-code a provider.
+- **Reliability gate:** 30–50 runs per scenario; 100% schema-valid args, ≥95% required-tool selection, 100% stop inside the cap, 0 forbidden tools, 0 form overrides, 100% injection-fixture resistance.
+- **Rejected:** one-shot prompting for orchestration; a model without verified tool calling; streaming an unvalidated final JSON.
 
 ### 3.6 Upstream clients — Nuitee, Open-Meteo, model
 
@@ -187,8 +197,21 @@ flowchart LR
 - **Python:** `pytest` + `pytest-asyncio`; `respx` to mock Nuitee/Open-Meteo/model HTTP. Unit tests for date rules, occupancy, currency/budget filtering, recommendation, normalisation, label check, workbook and PDF builders.
 - **Contract:** validate the OpenAPI schema in CI; a checked-in fixture for each endpoint response.
 - **Frontend:** the existing Node unit tests stay for pure UI helpers; Playwright covers the form, hotel list, gallery, prebook and both downloads against a running Python service or recorded fixtures.
+- **Agent harness:** 30–50 runs per scenario with mock tools; assert schema-valid arguments, tool choice, multi-turn use, cap compliance, forbidden-tool rejection, form lock and prompt-injection resistance. Pin the model/version and record results.
 - **Live smoke:** one script that calls places → rates → details → prebook and one that creates a plan with the real sandbox/model, printing counts and prices to `WORKLOG.md`.
 - **No booking test exists**, deliberately.
+
+### 3.13 Agent orchestrator, tools and SSE (added 5 Dec 2026)
+
+- **Forced by:** C12–C14 and PRD Q40–Q43.
+- **Tool registry:** `resolve_place`, `get_weather`, `search_hotels`. Each has a Pydantic JSON schema. No prebook, booking, payment or arbitrary URL tool.
+- **Loop:** model → tool_calls → validate arguments against the form → execute → result → model. Duplicate calls are deduped; per-run caches are reused. Caps: **6 rounds / 8 calls / 2 hotel searches / 180 s**.
+- **Form lock:** dates, occupancy, currency, budget and destination come from the form; the model cannot alter them. Invalid args are rejected with a tool error.
+- **Hotel results:** the agent’s `search_hotels` output is stored and rendered by the existing hotel UI. The LLM may return `recommendedHotelId`; reject it unless it matches a returned offer. Prebook remains a user action.
+- **Trace:** `agent_trace` on the plan stores tool name, status, duration, result count and error code; no supplier IDs/PII in the browser trace and none in exports. Partial runs carry `agent_status=partial`.
+- **Transport:** `POST /api/v1/plans/stream` emits `run_started`, `tool_started`, `tool_result`, `plan_ready`, `partial_plan`, `error`; heartbeats; cancel. The Next BFF forwards the stream. A non-streaming `POST /plans` remains as fallback.
+- **Safety:** tool results are untrusted data; truncate and label them. Prompt-injection fixtures are part of the test suite. Rate limits and per-run spend ceilings are mandatory.
+- **Rejected:** letting the LLM call HTTP directly; unbounded autonomy; auto-prebook; putting the trace in the PDF/Excel.
 
 ---
 
@@ -200,9 +223,10 @@ All endpoints are under `/api/v1` and return JSON, except the two export endpoin
 |---|---|---|---|
 | GET | `/health` | Liveness | 200, no DB/upstream call |
 | GET | `/places?q=` | Nuitee type-ahead | Query length ≥ 2; max 8; fallback to Open-Meteo geocoding with empty `placeId` |
-| POST | `/plans` | Create a plan | Pydantic validation; weather; one model call; Supabase insert; returns `{id}` |
+| POST | `/plans/stream` | Start an agent run | SSE events; bounded tool loop; final or partial plan |
+| POST | `/plans` | Non-streaming fallback | Same agent path; returns the saved plan |
 | GET | `/plans?limit=20` | Recent plans | Newest first; bounded limit |
-| GET | `/plans/{id}` | One plan | 404 when missing |
+| GET | `/plans/{id}` | One plan + agent trace/status | 404 when missing; trace redacted |
 | POST | `/hotels/search` | Live rates | `placeId`, dates, occupancy, nationality, currency, purpose; returns ≤10 offers |
 | GET | `/hotels/{hotelId}/photos` | Hotel/room photos | Cap 12 + 4; supplier-host check; Nuitee URLs only |
 | POST | `/plans/{id}/hotel` | Prebook + save selected offer | Verifies offer; refuses currency mismatch; stores snapshot |
@@ -234,7 +258,7 @@ The response keeps the current `HotelOffer` fields: `hotelId`, `name`, `address`
 
 The existing `public.plans` table is reused without a rewrite:
 
-`id`, `created_at`, `place`, `country`, `place_id`, `lat`, `lon`, `timezone`, `start_date`, `end_date`, `preference`, `source`, `plan` (jsonb), `adults`, `children_ages`, `rooms`, `purpose`, `preferences` (jsonb), `nationality`, `currency`, `budget_min`, `budget_max`, `hotel` (jsonb).
+`id`, `created_at`, `place`, `country`, `place_id`, `lat`, `lon`, `timezone`, `start_date`, `end_date`, `preference`, `source`, `plan` (jsonb), `adults`, `children_ages`, `rooms`, `purpose`, `preferences` (jsonb), `nationality`, `currency`, `budget_min`, `budget_max`, `hotel` (jsonb), plus Phase H: `agent_status` (`complete|partial|failed`) and `agent_trace` (jsonb: tool, status, duration, result count, error; no supplier IDs/PII).
 
 - `plan.days[].cost` is the daily estimate in the plan currency.
 - `hotel` holds the selected offer snapshot, including supplier IDs. Supplier IDs stay in the database and are never rendered in the UI or downloads.

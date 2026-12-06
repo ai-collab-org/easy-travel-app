@@ -37,6 +37,10 @@ const row: PlanRow = {
   currency: "USD",
   budget_min: null,
   budget_max: null,
+  hotel_offers: null,
+  recommended_hotel_id: null,
+  agent_status: "complete",
+  agent_trace: [],
   hotel: null,
 };
 

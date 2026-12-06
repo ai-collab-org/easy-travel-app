@@ -76,6 +76,12 @@ export default function PlanView({ row }: { row: PlanRow }) {
 
   return (
     <section className="plan" id="plan">
+      {row.agent_status === "partial" ? (
+        <p className="agent-partial-banner" role="status">
+          Research stopped at the tool limit. This partial plan keeps what was
+          gathered; run it again to complete the research.
+        </p>
+      ) : null}
       <div className="plan-layout">
       <aside className="plan-rail">
       <div className="plan-head">
@@ -177,6 +183,25 @@ export default function PlanView({ row }: { row: PlanRow }) {
           </article>
         ))}
       </div>
+
+      {row.agent_trace?.length ? (
+        <details className="agent-trace">
+          <summary>How this plan was made</summary>
+          <ul>
+            {row.agent_trace.map((step, i) => (
+              <li key={`${step.tool}-${i}`}>
+                <span>{step.tool}</span>
+                <span>
+                  {step.status} · {step.summary}
+                  {typeof step.durationMs === "number"
+                    ? ` · ${step.durationMs} ms`
+                    : ""}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
 
       <div className="plan-labels">
         <p>

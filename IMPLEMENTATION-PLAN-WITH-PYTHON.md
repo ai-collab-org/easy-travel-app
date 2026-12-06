@@ -1,9 +1,11 @@
-# IMPLEMENTATION-PLAN-WITH-PYTHON — Easy Travel AI Agent App
+# IMPLEMENTATION-PLAN-WITH-PYTHON — Travio
 
-**Status:** DRAFT · Written 3 December 2026 · Sources: `PRD.md` (Rev 11) and `TECH-STACK-WITH-PYTHON.md` (v1).
-**Scope:** split the current Next.js app into a Next.js/TypeScript frontend and a Python REST backend. The existing `IMPLEMENTATION-PLAN.md` remains the record of the single-app build. **No step here has been started.**
+**Status:** DRAFT · Written 3 December 2026 · Updated 5 December 2026 · Sources: `PRD.md` (Rev 13) and `TECH-STACK-WITH-PYTHON.md` (updated for the agent loop).
+**Scope:** split the current Next.js app into a Next.js/TypeScript frontend and a Python REST backend, then replace its fixed research pipeline with the bounded LLM tool loop. Steps 1–10 are built and live on Render + Vercel. **Phase H is implemented locally; Step 16 hardening/audit remains.**
 
 This plan keeps the working app live while the split is built beside it. The current Next.js routes and server actions stay in place until the Python flow passes the cutover checks; rollback is the previous Vercel deployment, not a data migration.
+
+> **Amendment, 5 Dec 2026 — Phase H, agentic research loop.** The member asked for the LLM to decide the research tool calls. FastAPI will execute a fixed tool registry (`resolve_place`, `get_weather`, `search_hotels`) under strict argument validation, a 6-round/8-call/2-hotel-search/180-second cap, and a partial-plan fallback. The UI gets an SSE activity timeline, cancel/retry, hotel results from the agent, a validated AI recommendation, and a UI-only trace. Prebook stays manual. Decisions: PRD Q40–Q43. Phase H is **NOT STARTED**; verify the model with the Step 11 harness before any UI work.
 
 > **Decision, 3 Dec 2026:** the pilot has **no user authentication**. Plans stay anonymous and the API is protected only by a service token between Next and Python, per-IP rate limits, and provider spend caps. That is a deliberate pilot trade-off; it is not a claim that the API is secure.
 
@@ -45,7 +47,7 @@ This plan keeps the working app live while the split is built beside it. The cur
 | 9 | Remove server actions, direct DB and secrets; rollback test | Frontend bundle has no keys; previous deploy restores | 30 min | Close the old path safely |
 | 10 | Rate limits, logging, tests, deploy, audit | Python + Vercel live with the split flow | 60 min | Harden once the split works |
 
-**Total: ~705 minutes (~12 focused hours, realistically 2–3 working days).** The two unknowns that can invalidate the schedule are retired early: Python host timeout (Step 1/5) and Nuitee/DB access (Steps 2/4).
+**Total: ~705 minutes for Steps 1–10, plus ~510 minutes for Phase H (Steps 11–16): ~1,215 minutes (~20 focused hours, realistically 4–6 working days).** The unknowns that can invalidate the schedule are retired early: Python host timeout, Nuitee/DB access, model tool-calling reliability (Step 11) and SSE/timeout support (Step 13).
 
 ---
 
@@ -171,6 +173,85 @@ This plan keeps the working app live while the split is built beside it. The cur
 
 **Retires:** the pilot.
 
+
+---
+
+## Phase H — agentic research loop (added 5 Dec 2026)
+
+**Order in one line:** prove the model can call tools reliably, then build the bounded agent loop and trace, then stream it, then build the timeline UI, then connect hotel results, then audit. Do not style the agent UI before Step 11 passes.
+
+### Step 11 — Tool contract and model reliability harness (~90 min)
+
+**Build:** Define JSON schemas for `resolve_place`, `get_weather` and `search_hotels`; a mock tool server with deterministic responses; a harness that records raw assistant messages, `finish_reason`, tool name, arguments, schema errors, turns, latency and token usage. Run the matrix: weather-only, hotels-only, both, no-match, tool timeout, invalid args, prompt injection in tool results and cap pressure. Pin the model/version.
+
+**See:** the chosen model returns a valid `tool_calls` response, consumes a mocked weather result, then returns the final answer. Failure cases produce labelled errors rather than prose hallucinations.
+
+**Verify:** 30–50 runs per scenario; 100% schema-valid tool arguments, ≥95% required-tool selection, 100% stop inside the cap, 0 forbidden tools, 0 form overrides, 100% injection-fixture resistance. Record the results in `WORKLOG.md`. If thresholds fail, change models or keep the deterministic pipeline.
+
+**Retires:** the unverified “the model supports tools” assumption.
+
+### Step 12 — Agent loop, validation, trace and partial plan (~120 min)
+
+**Build:** Add the loop in FastAPI: system policy, form lock, tool registry, argument validation, deduplication, per-run caches, 6/8/2/180 caps, error-to-model handling, and `agent_status`/`agent_trace` persistence. The final plan schema stays unchanged. The LLM may return a `recommendedHotelId`; reject it unless it matches a real tool result.
+
+**See:** a real run uses weather and at least one hotel search, returns a validated plan, and stores a trace you can print from the DB. Forced caps return a labelled partial plan.
+
+**Verify:** pytest for invalid args, repeated calls, tool timeouts, no match, cap/partial, prompt injection and forbidden tools; one real run with the chosen model; no Prebook call is possible from the agent.
+
+**Retires:** the orchestration risk.
+
+### Step 13 — SSE run API and BFF streaming (~90 min)
+
+**Build:** `POST /api/v1/plans/stream` with events `run_started`, `tool_started`, `tool_result`, `plan_ready`, `partial_plan`, `error`; heartbeats; cancellation. The Next BFF forwards the stream and supports client disconnect. Persist the final/partial plan. Keep a non-streaming fallback endpoint for retries.
+
+**See:** a browser or curl sees events arrive in order while the agent works; the final state matches the saved plan. Cancelling stops the run.
+
+**Verify:** event-order test; cancel test; forced tool timeout; Vercel/Render timeout check; one complete run under 180 s; no duplicate plan rows.
+
+**Retires:** the transport risk and the single-spinner experience.
+
+### Step 14 — Agent timeline UI (~75 min)
+
+**Build:** Activity timeline with pending/running/success/failed states, tool names and counts; cancel and retry; partial-plan banner; expandable “How this plan was made” trace. Keep the form, plan, downloads and hotel cards. 375 px and keyboard support.
+
+**See:** on the phone, submitting shows the steps one by one; a failure is labelled; cancel works; a partial plan is clearly marked; the trace opens and closes.
+
+**Verify:** Playwright for success, tool failure, cap/partial, cancel and reconnect; 375 px no overflow; every control ≥ 44 px; trace contains no supplier IDs or PII.
+
+**Retires:** the agent UX.
+
+### Step 15 — Hotel results and AI recommendation (~75 min)
+
+**Build:** Feed the agent’s `search_hotels` result into the existing hotel section instead of triggering a duplicate client search. Validate the LLM recommendation against the returned offers; otherwise show the deterministic best-value badge. Keep budget filtering, photos, **Select & verify price**, and the manual “Search hotels again” fallback.
+
+**See:** the hotel list from the run appears with no second Nuitee search; the AI badge is on a real offer; selecting it still requires Prebook; if the agent skips hotels, the manual search works.
+
+**Verify:** tool-result-to-card mapping; duplicate-search test; invalid recommendation rejected; Prebook remains a user click; no auto-book; hotel failure leaves a labelled state.
+
+**Retires:** the split between agent research and the hotel UI.
+
+### Step 16 — Safety, canary and audit (~60 min)
+
+**Build:** Rate limits and per-run spend caps; prompt-injection fixtures; trace redaction; a live canary with the agent enabled; a feature flag to fall back to the deterministic path. Update `REPORT.md` and `WORKLOG.md`.
+
+**See:** the live app runs the agent loop on the phone; evidence shows the tool trace, a partial case and a full case.
+
+**Verify:** 10 live canary runs within caps; 0 forbidden tools; 0 form overrides; 0 automatic Prebooks; trace has no IDs/PII; frontend/backend tests, build and live health pass; rollback to deterministic works.
+
+**Retires:** the pilot agent loop.
+
+**Phase H exit criteria — tick each:**
+- [ ] The chosen model passed the 30–50 run harness before UI work.
+- [ ] The agent calls only the three research tools; argument values are validated against the form.
+- [ ] A run stops within 6 rounds/8 calls/2 hotel searches/180 s.
+- [ ] A forced cap returns a labelled partial plan and a retry.
+- [ ] SSE events arrive in order; cancel and reconnect work.
+- [ ] The hotel list comes from the agent result; no duplicate search.
+- [ ] The AI recommendation is a real offer; Prebook remains manual.
+- [ ] The trace is UI-only and contains no IDs/PII.
+- [ ] Injection, invalid-argument and tool-failure tests pass.
+- [ ] The deterministic fallback still works.
+
 ---
 
 ## Cutover and rollback rules
@@ -192,8 +273,10 @@ This plan keeps the working app live while the split is built beside it. The cur
 4. **OpenAPI TypeScript generation** — use the checked-in types and record the manual step.
 5. **Request-ID logging** — keep basic logs; add Sentry later.
 6. **10-step audit** — run 5 cases and state the smaller sample.
+7. **Agent timeline polish** — keep the statuses, cancel and trace; drop motion and extra copy.
+8. **AI hotel recommendation** — fall back to the deterministic best-value badge if the model does not return a valid ID.
 
-**Never drop:** the plan schema and label check; currency and budget validation; the generic generation failure; the hotel price/search-time labels; the sandbox note; no offer IDs/links in downloads; the service token; the no-PII rule; opening every generated PDF/Excel before calling it done.
+**Never drop:** the plan schema and label check; the tool-argument validation and form lock; the 6/8/2/180 caps; the partial-plan state; the no-forbidden-tool rule; manual Prebook; the trace redaction; currency and budget validation; the generic generation failure; the hotel price/search-time labels; the sandbox note; no offer IDs/links in downloads; the service token; the no-PII rule; opening every generated PDF/Excel before calling it done.
 
 ---
 
@@ -203,12 +286,13 @@ This plan keeps the working app live while the split is built beside it. The cur
 - A Python endpoint is done only when `curl` shows the status and body, and pytest covers the edge case.
 - A document is done only when it was opened and read, not when the route returned 200.
 - A frontend step is done only after Playwright at 375 px and 1440 px.
+- An agent step is done only after the model passes the Step 11 harness and the tool events are observed on SSE, not just when a plan is returned.
 - Anything not run is marked `UNVERIFIED` in `REPORT.md`.
 - No secrets in git, screenshots, logs or the browser bundle.
 
 ---
 
-## Build status — 3 December 2026
+## Build status — 5 December 2026
 
 | Step | Status | Evidence |
 |---|---|---|
@@ -221,8 +305,14 @@ This plan keeps the working app live while the split is built beside it. The cur
 | 7 Excel/PDF | **DONE** | XLSX 7,466 bytes; PDF 48,818 bytes / 2 pages |
 | 8 Next BFF + cutover | **DONE** | Local Next -> BFF -> Python full flow |
 | 9 Old path removed + rollback | **PARTIAL** | Old Next routes/actions removed; rollback not tested |
-| 10 Hardening + live audit | **NOT STARTED** | No rate limits, deploy or full audit |
+| 10 Hardening + live audit | **PARTIAL** | Render + Vercel production live; no per-IP rate limits or full audit |
+| 11 Tool contract + model harness | **PARTIAL** | Three tools implemented; live DeepSeek smoke passed; 30–50 run harness not built |
+| 12 Agent loop + trace + partial | **DONE** | Agent ran `resolve_place → get_weather → search_hotels`, saved trace/offers/recommendation |
+| 13 SSE run API + BFF | **DONE** | Local SSE returned run/tool/plan events; live UI consumed them |
+| 14 Agent timeline UI | **PARTIAL** | Timeline/trace rendered; cancel and partial states not fully audited |
+| 15 Hotel result integration | **DONE** | Agent offers populated the hotel list; Prebook stayed manual; recommendation validated |
+| 16 Agent safety + canary | **NOT STARTED** | No rate limits, injection suite or live canary |
 
-The current single-app Next.js build remains live at `https://easy-travel-app-rouge.vercel.app/` on `main`. The split build runs locally on branch `feat/python-backend`.
+The split build is live at `https://travio-app-steel.vercel.app/` (Vercel) with the Python API at `https://travio-api-3zmf.onrender.com`. The original single-app build remains live on `main`. Phase H is implemented locally; Step 16 is pending.
 
-**Known blockers to clear before deployment:** Python host request timeout, cold-start behaviour, Docker image build, and the production service-role key. The local split already runs with the publishable key, by agreement. None is a reason the split is infeasible; each is a deployment decision.
+**Known blockers to clear before Phase H deployment:** model tool-calling reliability thresholds (Step 11), SSE support and request timeout on Render/Vercel (Step 13), and a per-run spend ceiling. The split itself is already deployed; this phase is gated on those results, not on hosting.

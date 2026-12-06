@@ -3,11 +3,12 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from .config import settings
 from .models import CreatePlanRequest, HotelOffer, HotelSearchRequest, HotelSnapshot
-from .plan_service import create_plan, suggest_places, split_occupancies
+from .plan_service import suggest_places, split_occupancies
 from .nuitee import hotel_photos, prebook, search_offers
+from .agent import run_agent, run_agent_stream
 from .repo import repo
 from .exports import build_pdf, build_xlsx, filename
 
@@ -69,9 +70,22 @@ async def plan(plan_id: str):
     return await repo.get_plan(plan_id)
 
 
+@app.post("/api/v1/plans/stream")
+async def create_stream(req: CreatePlanRequest):
+    return StreamingResponse(
+        run_agent_stream(req),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
 @app.post("/api/v1/plans", status_code=201)
 async def create(req: CreatePlanRequest):
-    row = await create_plan(req)
+    row = await run_agent(req)
     return {"id": row["id"], "plan": row}
 
 

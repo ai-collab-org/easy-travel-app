@@ -1,10 +1,17 @@
-import type { HotelSnapshot } from "./hotel.ts";
+import type { HotelOffer, HotelSnapshot } from "./hotel.ts";
 import type { Plan } from "./plan.ts";
 import type { Currency } from "./money.ts";
 
 export type PlanPreferences = {
   interests?: string[];
   pace?: string;
+};
+
+export type AgentTraceEntry = {
+  tool: string;
+  status: "ok" | "error";
+  summary: string;
+  durationMs?: number;
 };
 
 export type PlanRow = {
@@ -30,6 +37,10 @@ export type PlanRow = {
   currency: Currency;
   budget_min: number | null;
   budget_max: number | null;
+  hotel_offers: HotelOffer[] | null;
+  recommended_hotel_id: string | null;
+  agent_status: "complete" | "partial" | "failed";
+  agent_trace: AgentTraceEntry[];
   hotel: HotelSnapshot | null;
 };
 

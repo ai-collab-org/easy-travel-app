@@ -61,7 +61,7 @@ function HotelPhoto({ src, alt }: { src: string | null; alt: string }) {
 
 export default function HotelSection({ row }: { row: PlanRow }) {
   const router = useRouter();
-  const [offers, setOffers] = useState<HotelOffer[]>([]);
+  const [offers, setOffers] = useState<HotelOffer[]>(row.hotel_offers ?? []);
   const [open, setOpen] = useState(!row.hotel);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
@@ -142,10 +142,10 @@ export default function HotelSection({ row }: { row: PlanRow }) {
 
   useEffect(() => {
     setOpen(!row.hotel);
-    setOffers([]);
-    setSearched(false);
+    setOffers(row.hotel_offers ?? []);
+    setSearched(row.hotel_offers !== null);
     setShowAll(false);
-    if (!row.hotel && row.place_id) {
+    if (!row.hotel && row.place_id && row.hotel_offers === null) {
       void search();
     }
     // Run once per plan id.
@@ -368,7 +368,11 @@ export default function HotelSection({ row }: { row: PlanRow }) {
                     {SANDBOX ? (
                       <p className="hotel-sandbox">Sandbox rates — not bookable</p>
                     ) : null}
-                    {recommended?.offerId === offer.offerId ? (
+                    {row.recommended_hotel_id === offer.hotelId ? (
+                      <p className="hotel-badge hotel-badge-value">
+                        AI recommendation
+                      </p>
+                    ) : recommended?.offerId === offer.offerId ? (
                       <p className="hotel-badge hotel-badge-value">
                         {filteredActive
                           ? "Best value in your range"

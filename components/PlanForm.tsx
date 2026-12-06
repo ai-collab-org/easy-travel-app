@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { apiCreatePlan } from "@/lib/api";
+import { streamAgentRun, type AgentEvent } from "@/lib/api";
 import { horizonEnd } from "@/lib/dates";
 import { splitOccupancies } from "@/lib/input";
 import { CURRENCIES } from "@/lib/money";
@@ -40,6 +40,45 @@ function placeLabel(p: Place): string {
   return [p.name, p.address].filter(Boolean).join(", ");
 }
 
+const TOOL_LABELS: Record<string, string> = {
+  resolve_place: "Resolving the destination",
+  get_weather: "Checking live weather",
+  search_hotels: "Searching live hotels",
+};
+
+function growAgentStep(
+  steps: { tool: string; status: "running" | "ok" | "error"; summary?: string }[],
+  event: AgentEvent,
+) {
+  if (event.type === "run_started") {
+    return [{ tool: "research", status: "running" as const }];
+  }
+  if (event.type === "tool_started") {
+    return [...steps, { tool: event.tool, status: "running" as const }];
+  }
+  if (event.type === "tool_result") {
+    const next = [...steps];
+    for (let i = next.length - 1; i >= 0; i -= 1) {
+      if (next[i].tool === event.tool && next[i].status === "running") {
+        next[i] = { ...next[i], status: event.status, summary: event.summary };
+        return next;
+      }
+    }
+    return next;
+  }
+  if (event.type === "plan_ready" || event.type === "partial_plan") {
+    return steps.map((step) =>
+      step.status === "running" ? { ...step, status: "ok" as const } : step,
+    );
+  }
+  if (event.type === "error") {
+    return steps.map((step) =>
+      step.status === "running" ? { ...step, status: "error" as const } : step,
+    );
+  }
+  return steps;
+}
+
 export default function PlanForm() {
   const router = useRouter();
   const [query, setQuery] = useState("");
@@ -61,7 +100,11 @@ export default function PlanForm() {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [agentSteps, setAgentSteps] = useState<
+    { tool: string; status: "running" | "ok" | "error"; summary?: string }[]
+  >([]);
   const abort = useRef<AbortController | null>(null);
+  const runAbort = useRef<AbortController | null>(null);
 
   const today = useMemo(localToday, []);
   const horizon = useMemo(() => horizonEnd(today), [today]);
@@ -147,44 +190,91 @@ export default function PlanForm() {
       return;
     }
     setPending(true);
-    try {
-      const result = await apiCreatePlan({
-        place: {
-          placeId: place.placeId,
-          name: place.name,
-          address: place.address || undefined,
-          country: place.country ?? undefined,
-          lat: place.lat ?? undefined,
-          lon: place.lon ?? undefined,
-          timezone: place.timezone ?? undefined,
-        },
-        start,
-        end,
-        adults,
-        childrenAges: childAges,
-        rooms,
-        purpose,
-        interests,
-        pace,
-        nationality,
-        currency,
-        budgetMin: min,
-        budgetMax: max,
-      });
-      if (!result.ok) {
-        setError(result.message);
+    setAgentSteps([]);
+    const controller = new AbortController();
+    runAbort.current = controller;
+
+    const refreshToPlan = (event: AgentEvent) => {
+      const plan =
+        "plan" in event && event.plan && typeof event.plan === "object"
+          ? (event.plan as { id?: string })
+          : null;
+      if (plan?.id) {
+        router.push(`/?plan=${encodeURIComponent(plan.id)}`);
       } else {
-        setNotice("Plan saved. Find a hotel below and verify its live price.");
         router.refresh();
+      }
+      window.setTimeout(() => {
         document
           .getElementById("plan")
           ?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 350);
+    };
+
+    try {
+      await streamAgentRun(
+        {
+          place: {
+            placeId: place.placeId,
+            name: place.name,
+            address: place.address || undefined,
+            country: place.country ?? undefined,
+            lat: place.lat ?? undefined,
+            lon: place.lon ?? undefined,
+            timezone: place.timezone ?? undefined,
+          },
+          start,
+          end,
+          adults,
+          childrenAges: childAges,
+          rooms,
+          purpose,
+          interests,
+          pace,
+          nationality,
+          currency,
+          budgetMin: min,
+          budgetMax: max,
+        },
+        (event) => {
+          setAgentSteps((steps) => growAgentStep(steps, event));
+          if (event.type === "plan_ready") {
+            setNotice("Plan ready. The research trace is on the plan.");
+            refreshToPlan(event);
+          }
+          if (event.type === "partial_plan") {
+            setNotice(
+              event.message ??
+                "Research stopped at the tool limit. The partial plan is saved.",
+            );
+            refreshToPlan(event);
+          }
+          if (event.type === "error") {
+            setError(event.message);
+          }
+        },
+        controller.signal,
+      );
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        setNotice("Research cancelled. You can try again.");
+      } else {
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Application is not able to cater your request",
+        );
       }
-    } catch {
-      setError("Application is not able to cater your request");
     } finally {
+      runAbort.current = null;
       setPending(false);
     }
+  }
+
+  function cancelRun() {
+    runAbort.current?.abort();
+    setPending(false);
+    setNotice("Research cancelled. You can try again.");
   }
 
   return (
@@ -555,6 +645,34 @@ export default function PlanForm() {
         </div>
       </section>
 
+      {agentSteps.length > 0 ? (
+        <div className="agent-timeline" aria-live="polite">
+          <p className="agent-timeline-title">AI research</p>
+          <ol>
+            {agentSteps.map((step, i) => (
+              <li key={`${step.tool}-${i}`} className={`agent-step agent-step-${step.status}`}>
+                <span className="agent-dot" aria-hidden="true" />
+                <span>
+                  <strong>
+                    {step.tool === "research"
+                      ? "Research started"
+                      : TOOL_LABELS[step.tool] ?? step.tool}
+                  </strong>
+                  {step.summary ? <em>{step.summary}</em> : null}
+                </span>
+                <span className="agent-state">
+                  {step.status === "running"
+                    ? "Working…"
+                    : step.status === "ok"
+                      ? "Done"
+                      : "Failed"}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      ) : null}
+
       {error ? (
         <p className="form-error" role="alert">
           {error}
@@ -564,8 +682,13 @@ export default function PlanForm() {
 
       <div className="form-actions">
         <button className="btn btn-primary" type="submit" disabled={pending}>
-          {pending ? "Planning your days…" : "Build the itinerary"}
+          {pending ? "Researching…" : "Build the itinerary"}
         </button>
+        {pending ? (
+          <button className="btn btn-ghost" type="button" onClick={cancelRun}>
+            Cancel research
+          </button>
+        ) : null}
         <p className="form-foot">
           One destination · live hotels · {countryName(nationality)} · prices in{" "}
           {currency} · up to a month

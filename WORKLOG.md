@@ -159,3 +159,34 @@ Verify -> `GET /api/backend/places?q=Kol` 200 with Köln/Kolkata/Kolhapur/Kołob
 Logo -> cropped whitespace from supplied 1024×1024 JPEG to 848×305; original preserved; transparent variant added.
 
 3 Dec 2026 — logo invisible fix -> added image-complete mount check in Logo.tsx -> `.brand-logo` display block 94×34, natural 848×305; screenshot shots/header.png; build clean.
+
+4 Dec 2026 — Vercel Travio deployment.
+
+Create project -> `vercel project create travio-app` -> success.
+Env -> PYTHON_API_URL, INTERNAL_API_TOKEN, NEXT_PUBLIC_HOTEL_SANDBOX added to Production.
+Fix -> framework preset Next.js; `.vercelignore` changed from `backend/` to `/backend/` so `app/api/backend` is included.
+Deploy -> production https://travio-app-steel.vercel.app -> 200; logo 200; BFF places/plans 200.
+Live flow -> plan Paris, 10 offers, 14 photos, verified USD 4,693, xlsx 7,423, pdf 48,781, phone overflow false/min 44; test plan deleted.
+Note -> exact travio-app.vercel.app is owned by another app; Vercel assigned -steel.
+
+5 Dec 2026 — agentic loop docs.
+
+PRD Rev 13 -> Q40–Q43, D47–D50, A38–A40, metrics 28–32; `grep -c '^\*\*Q4[0-3] '` 4.
+Plan -> Phase H Steps 11–16 (~510 min) added NOT STARTED; `grep -c '^### Step 1[1-6]'` 6.
+Tech -> v6, §3.13 agent orchestrator/SSE, C12–C14, agent harness.
+Model smoke -> DeepSeek tool_calls valid args, second turn stop; full reliability harness pending.
+
+5 Dec 2026 — agentic loop local implementation.
+
+Agent -> backend/app/agent.py added; tools resolve_place/get_weather/search_hotels; caps 6/8/2/180; trace/offers/recommendation saved.
+Real run -> POST /api/v1/plans -> 201, 3 days, tools resolve_place:ok,get_weather:ok,search_hotels:ok; 10 offers; recommendation lp1f4ac.
+SSE -> POST /api/v1/plans/stream -> 200; run_started + 3 tool_started/tool_result + plan_ready.
+UI -> Playwright full flow passed: 10 hotels, 14 photos, verified price, xlsx/pdf downloads; timeline trace rendered.
+Tests -> frontend 46/46; backend 5/5; tsc/build clean.
+Not done -> 30–50 run harness, injection suite, rate limits, partial/cancel audit, live redeploy.
+
+5 Dec 2026 — fix stale plan after agent run -> PlanForm now router.push to event.plan.id instead of router.refresh -> started on Montreal plan, submitted Manali, landed on /?plan=a43c... with Manali title; 46/46 tests, build clean.
+
+5 Dec 2026 — prebook error mapping -> availability/prebook/sold-out errors now 409 with "This hotel rate is no longer available. Search again..."; backend restarted.
+
+5 Dec 2026 — fix timeline -> plan_ready/partial marks running steps done, error marks failed; Playwright run showed Research started/resolve/weather/hotels all DONE after plan ready; build clean.

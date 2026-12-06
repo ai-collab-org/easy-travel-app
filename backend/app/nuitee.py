@@ -52,6 +52,12 @@ async def _request(path: str, *, method: str = "GET", body: dict | None = None, 
             message = res.json().get("error", {}).get("description")
         except Exception:
             message = None
+        text = (message or "").lower()
+        if "prebook" in text or "availability" in text or "sold out" in text:
+            raise HTTPException(
+                409,
+                "This hotel rate is no longer available. Search again to refresh the live offers.",
+            )
         raise HTTPException(502, message or f"Hotel service returned {res.status_code}.")
     return res.json()
 

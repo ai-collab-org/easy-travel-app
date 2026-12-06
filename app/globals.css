@@ -1874,3 +1874,125 @@ select.input {
     flex-direction: column;
   }
 }
+
+/* Agent research timeline */
+.agent-timeline {
+  margin-top: 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: #f3f6fa;
+  padding: 14px 16px;
+}
+
+.agent-timeline-title {
+  font-size: 0.74rem;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  font-weight: 800;
+  color: var(--royal);
+}
+
+.agent-timeline ol {
+  margin-top: 8px;
+  display: grid;
+  gap: 8px;
+}
+
+.agent-step {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.88rem;
+}
+
+.agent-step strong {
+  display: block;
+  font-weight: 700;
+}
+
+.agent-step em {
+  display: block;
+  font-style: normal;
+  color: var(--muted);
+  font-size: 0.78rem;
+  margin-top: 1px;
+}
+
+.agent-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--line-strong);
+}
+
+.agent-step-running .agent-dot {
+  background: var(--gold);
+  box-shadow: 0 0 0 4px rgba(232, 163, 61, 0.18);
+}
+
+.agent-step-ok .agent-dot {
+  background: var(--success, #1b7f4b);
+}
+
+.agent-step-error .agent-dot {
+  background: var(--danger);
+}
+
+.agent-state {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.agent-step-running .agent-state {
+  color: #8a5a08;
+}
+
+.agent-step-error .agent-state {
+  color: var(--danger);
+}
+
+.agent-partial-banner {
+  border: 1px solid #f0c27a;
+  background: #fff6e7;
+  color: #6b3f00;
+  border-radius: var(--radius);
+  padding: 10px 13px;
+  font-size: 0.86rem;
+  font-weight: 650;
+  margin-bottom: 14px;
+}
+
+.agent-trace {
+  margin-top: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  padding: 12px 14px;
+}
+
+.agent-trace summary {
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 0.86rem;
+  color: var(--royal);
+}
+
+.agent-trace ul {
+  margin-top: 10px;
+  display: grid;
+  gap: 6px;
+}
+
+.agent-trace li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.8rem;
+  color: var(--muted);
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+}

@@ -370,3 +370,56 @@ This is a local split build, not a production deployment.
 The logo file was correct, but the client component never switched from the wordmark: the browser finished loading the image before React attached `onLoad`, so `loaded` stayed false and `.brand-logo` remained `display:none`. Added a mount check using an image ref (`complete && naturalWidth > 0`), so the image appears even when it loaded before hydration.
 
 Verified: `.brand-logo` is `display:block`, 94×34 in the header, natural size 848×305; header screenshot `shots/header.png` shows the white lockup panel on the navy bar. TypeScript and build pass.
+
+## 4 Dec 2026 — Travio split live on a new Vercel project
+
+**Status:** DONE.
+
+- New Vercel project `travio-app` (team `prasenjitsarkar1005-4787`), production URL **https://travio-app-steel.vercel.app**.
+- `travio-app.vercel.app` is owned by an unrelated app, so Vercel assigned the `-steel` suffix; no alias with that exact name is available.
+- Production env: `PYTHON_API_URL=https://travio-api-3zmf.onrender.com`, `INTERNAL_API_TOKEN` (same as Render), `NEXT_PUBLIC_HOTEL_SANDBOX=1`.
+- Fixed the first deployment: Vercel's preset was "Other" and the `.vercelignore` pattern `backend/` excluded the nested `app/api/backend` BFF. Changed to `/backend/` and set the Next.js preset; redeployed.
+- Live checks: home 200; logo 200 image/png; `/api/backend/places?q=Paris` 200; `/api/backend/plans` 200.
+- Full live Playwright flow: Paris plan created, **10 hotel offers**, **14 gallery photos**, price verified at **USD 4,693**, Excel **7,423 bytes**, PDF **48,781 bytes**, 375 px no overflow, min control 44 px.
+- The test plan was deleted after verification. Render health and protected endpoints were also verified.
+- The Vercel project is not Git-connected; deployments are currently from the CLI. Future updates use `vercel --prod` from `feat/python-backend`, or connect Git in the dashboard and set the production branch to `feat/python-backend`.
+
+## 5 Dec 2026 — agentic loop added to PRD, tech stack and plan
+
+Documents updated only; no application code changed.
+
+- `PRD.md` Rev 13: Q40–Q43 and D47–D50 define the LLM-driven bounded tool loop, research-only tool set, 6/8/2/180 caps, partial plans, autonomous SSE run with a UI-only trace, validated AI hotel recommendation, manual Prebook, and a verified/pinned tool-calling model. Metrics 28–32 and assumptions A38–A40 added.
+- `IMPLEMENTATION-PLAN-WITH-PYTHON.md`: Phase H (Steps 11–16, ~510 min) added with a model reliability harness, agent loop/trace/partial plans, SSE transport, timeline UI, hotel-result integration and safety canary. Build status rows 11–16 are **NOT STARTED**.
+- `TECH-STACK-WITH-PYTHON.md`: v6 with the agent orchestrator/tool registry/SSE section, C12–C14, tool-calling model gate, `agent_status`/`agent_trace`, stream API and agent test harness.
+- Current model smoke test (5 Dec): DeepSeek returned `finish_reason=tool_calls` with valid `get_weather` arguments, then `finish_reason=stop` using the returned values. This is capability evidence only; the full 30–50 run harness is still required.
+
+## 5 Dec 2026 — agentic research loop implemented locally
+
+**Status:** Steps 11–15 are implemented locally; Step 16 (hardening/audit) is not.
+
+- **Backend agent loop:** `backend/app/agent.py` sends JSON tool schemas, accepts `tool_calls`, validates form-locked arguments, executes `resolve_place`, `get_weather` and `search_hotels`, returns results for the next model turn, caps at 6 rounds / 8 calls / 2 hotel searches / 180 s, and saves `agent_status`, `agent_trace`, `hotel_offers` and `recommended_hotel_id`.
+- **Real run:** a 3-day Paris request completed with tool calls `resolve_place:ok, get_weather:ok, search_hotels:ok`, 10 offers and an AI recommendation (`lp1f4ac`).
+- **SSE:** `POST /api/v1/plans/stream` returned `run_started`, three `tool_started`/`tool_result` pairs and `plan_ready`; the local UI consumed the stream.
+- **UI:** the form shows an “AI research” timeline and cancel control; the plan has an expandable “How this plan was made” trace; agent hotel offers populate the existing hotel list and Prebook remains manual.
+- **Tests/build:** frontend 46/46, backend 5/5, TypeScript and production build pass.
+- **Live app:** the public Vercel/Render deployment has not been redeployed with Phase H; this is a local implementation.
+
+**Not done / UNVERIFIED:** the 30–50 run reliability harness, prompt-injection suite, rate limits, cancel/partial-plan audit and live canary. The DeepSeek model passed the live two-turn/three-tool smoke run, not the full reliability threshold.
+
+## 5 Dec 2026 — new plans now open after an agent run
+
+The old page stayed visible because the form used `router.refresh()` while the URL still contained `?plan=<old-id>`. The server correctly returned the old selected plan, even though the new plan had been saved.
+
+Fixed: on `plan_ready`/`partial_plan`, the form now navigates to `/?plan=<new-id>` from the SSE event. Verified by starting on the Montreal plan URL, generating a Manali plan, and landing on `/?plan=a43cfb85-...` with the title **Manali, India**. Frontend tests 46/46 and build pass; the temporary verification plan was deleted.
+
+## 5 Dec 2026 — prebook availability errors clarified
+
+Nuitee prebook is the final availability check. Some sandbox rates have no prebook inventory or expire between the hotel search and the click; the backend was passing the supplier’s raw “no prebook availability” message through.
+
+Changed `backend/app/nuitee.py`: if the supplier error mentions prebook/availability/sold out, the API now returns 409 with “This hotel rate is no longer available. Search again to refresh the live offers.” The selected hotel is not marked verified on failure; a previously verified selection remains as it was. Search again or choose a different hotel.
+
+## 5 Dec 2026 — timeline “Research started” stays running
+
+The UI appended a `run_started` step with status `running` and only updated tool steps on `tool_result`; no event marked the top-level research step complete.
+
+Fixed in `growAgentStep`: on `plan_ready`/`partial_plan`, every running step becomes **DONE**; on `error`, every running step becomes **Failed**. Verified with a real agent run — all four timeline rows ended `DONE` after the plan was ready.
