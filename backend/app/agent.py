@@ -209,7 +209,9 @@ async def run_agent(req: CreatePlanRequest, emit: Emit = _noop) -> dict:
                 return {"ok": False, "error": "Use the trip's exact start and end dates."}, "invalid dates"
             if resolved.lat is None or resolved.lon is None:
                 return {"ok": False, "error": "Call resolve_place first."}, "place not resolved"
-            weather = await fetch_weather(resolved.lat, resolved.lon, req.start, req.end, date.today())
+            weather = await fetch_weather(
+                resolved.lat, resolved.lon, req.start, req.end, date.today(), resolved.timezone
+            )
             days = []
             current = start_d
             while current <= end_d:

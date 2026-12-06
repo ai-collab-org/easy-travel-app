@@ -216,7 +216,12 @@ async def create_plan(req: CreatePlanRequest) -> dict:
             }
         )
     weather = await fetch_weather(
-        resolved.lat or 0, resolved.lon or 0, req.start, req.end, date.today()
+        resolved.lat or 0,
+        resolved.lon or 0,
+        req.start,
+        req.end,
+        date.today(),
+        resolved.timezone,
     )
     plan = await call_model(req.model_copy(update={"place": resolved}), weather)
     # Model weather is copied from our map; force nulls for days outside it.

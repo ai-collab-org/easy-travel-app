@@ -97,6 +97,10 @@ export default async function Home({
             <a href="https://open-meteo.com/" rel="noreferrer">
               Open-Meteo
             </a>{" "}
+            /{" "}
+            <a href="https://www.met.no/" rel="noreferrer">
+              MET Norway
+            </a>{" "}
             (CC BY 4.0). Daily costs are estimates for one person, excluding the
             hotel. Hotel photos and prices come from Nuitee; nothing is booked.
           </p>

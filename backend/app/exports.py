@@ -110,7 +110,7 @@ def build_xlsx(row: dict) -> bytes:
         "Weather is live only for the forecast window. Days outside it say: Weather information is not available for these dates.",
         "Nothing is booked, reserved, or paid for. No offer IDs or booking links are included.",
         "Sandbox rates — not bookable." if settings.sandbox else "",
-        "Weather data by Open-Meteo (CC BY 4.0). Hotel data and photos by Nuitee.",
+        "Weather data by Open-Meteo / MET Norway (CC BY 4.0). Hotel data and photos by Nuitee.",
     ]
     for i, line in enumerate((line for line in lines if line != ""), 1):
         cell = notes.cell(row=i, column=1, value=line)
@@ -151,7 +151,7 @@ def build_pdf(row: dict) -> bytes:
         pdf.setFont("Helvetica", 7)
         pdf.setFillColor(MUTED)
         pdf.drawString(margin, margin + 22, "Daily costs are estimates, excluding the hotel. Hotel prices are live supplier prices, not bookings.")
-        pdf.drawString(margin, margin + 13, "Travio · Nothing is booked. Weather by Open-Meteo (CC BY 4.0). Hotel photos: Nuitee." + (" Sandbox rates — not bookable." if settings.sandbox else ""))
+        pdf.drawString(margin, margin + 13, "Travio · Nothing is booked. Weather by Open-Meteo / MET Norway (CC BY 4.0). Hotel photos: Nuitee." + (" Sandbox rates — not bookable." if settings.sandbox else ""))
 
     def new_page():
         nonlocal y
