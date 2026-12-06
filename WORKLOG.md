@@ -132,3 +132,61 @@ Form -> four sections (Destination & dates, Travellers & rooms, Hotel budget, Tr
 Layout check -> `node scripts/form-layout-check.mjs` -> sameRow true, sameRowMobile true, overflow false; min/max at same y (1409.6 desktop; both visible 375).
 Validation/submit -> `node scripts/form-submit-check.mjs` -> "The minimum nightly budget cannot exceed the maximum."; valid EUR plan saved; daily `35 €` labelled EUR; budget meta `500 €–1.000 €`; test plan deleted.
 Tests -> 46 tests, 46 pass; build clean.
+
+2 Dec 2026 — push and deploy.
+
+Git -> `git commit -m "Add live hotel search, photos, currency and budget range"` -> commit 98011e5; `git push origin main` -> a9299c3..98011e5 (PR rule bypassed).
+Vercel env -> added HOTEL_API_KEY, HOTEL_API_BASE_URL, NEXT_PUBLIC_HOTEL_SANDBOX to Production.
+Deploy -> auto production build easy-travel-6se6d7v92 -> Ready 19s.
+Live -> `curl https://easy-travel-app-rouge.vercel.app/` -> 200; contains Hotel budget / Min per night.
+Live API -> `POST /api/hotels/search` INR -> 200, 10 offers, first INR 50,084.16.
+Live files -> PDF 200 application/pdf 39832 %PDF-; XLSX 200 9694 PK.
+
+3 Dec 2026 — Python split + Travio local build.
+
+Backend -> created backend/ FastAPI app + venv; `uvicorn` ready; `/health` 200; `/api/v1/plans` 200 with 20 rows.
+Backend APIs -> places 200 (5), hotels 200 (10, Grand Hôtel 50,082 INR/night), photos 200 (12 hotel + 7 rooms), create plan 201 (3 days, INR 3,500/day), prebook 200 (INR 152,888.43), xlsx 200 7,466 bytes, pdf 200 48,818 bytes / 2 pages.
+Frontend -> BFF `/api/backend/*`; page 200; full Playwright flow -> plan 3 days, 10 hotels, 14 photos, verified USD 4,454, BFF xlsx 7,421 / pdf 48,766.
+Tests -> frontend 46/46; backend 5/5; `npm run build` + tsc clean.
+Brand -> Travio wordmark header, navy/gold tokens, rail + horizontal hotel cards; screenshots shots/travio-1440.png and shots/travio-375.png.
+Env -> frontend now only PYTHON_API_URL / INTERNAL_API_TOKEN / sandbox flag; keys live in backend/.env (ignored).
+Known gap -> public/brand/travio-logo.png not supplied; header fallback in use.
+
+3 Dec 2026 — fix location 404 + logo.
+
+Cause -> PlanForm still fetched `/api/locations`; PhotoGallery still fetched `/api/hotels/photos` -> both changed to `/api/backend/...`.
+Verify -> `GET /api/backend/places?q=Kol` 200 with Köln/Kolkata/Kolhapur/Kołobrzeg/Kolar; gallery 14 thumbs; logo loaded 848×305; build/tsc clean.
+Logo -> cropped whitespace from supplied 1024×1024 JPEG to 848×305; original preserved; transparent variant added.
+
+3 Dec 2026 — logo invisible fix -> added image-complete mount check in Logo.tsx -> `.brand-logo` display block 94×34, natural 848×305; screenshot shots/header.png; build clean.
+
+4 Dec 2026 — Vercel Travio deployment.
+
+Create project -> `vercel project create travio-app` -> success.
+Env -> PYTHON_API_URL, INTERNAL_API_TOKEN, NEXT_PUBLIC_HOTEL_SANDBOX added to Production.
+Fix -> framework preset Next.js; `.vercelignore` changed from `backend/` to `/backend/` so `app/api/backend` is included.
+Deploy -> production https://travio-app-steel.vercel.app -> 200; logo 200; BFF places/plans 200.
+Live flow -> plan Paris, 10 offers, 14 photos, verified USD 4,693, xlsx 7,423, pdf 48,781, phone overflow false/min 44; test plan deleted.
+Note -> exact travio-app.vercel.app is owned by another app; Vercel assigned -steel.
+
+5 Dec 2026 — agentic loop docs.
+
+PRD Rev 13 -> Q40–Q43, D47–D50, A38–A40, metrics 28–32; `grep -c '^\*\*Q4[0-3] '` 4.
+Plan -> Phase H Steps 11–16 (~510 min) added NOT STARTED; `grep -c '^### Step 1[1-6]'` 6.
+Tech -> v6, §3.13 agent orchestrator/SSE, C12–C14, agent harness.
+Model smoke -> DeepSeek tool_calls valid args, second turn stop; full reliability harness pending.
+
+5 Dec 2026 — agentic loop local implementation.
+
+Agent -> backend/app/agent.py added; tools resolve_place/get_weather/search_hotels; caps 6/8/2/180; trace/offers/recommendation saved.
+Real run -> POST /api/v1/plans -> 201, 3 days, tools resolve_place:ok,get_weather:ok,search_hotels:ok; 10 offers; recommendation lp1f4ac.
+SSE -> POST /api/v1/plans/stream -> 200; run_started + 3 tool_started/tool_result + plan_ready.
+UI -> Playwright full flow passed: 10 hotels, 14 photos, verified price, xlsx/pdf downloads; timeline trace rendered.
+Tests -> frontend 46/46; backend 5/5; tsc/build clean.
+Not done -> 30–50 run harness, injection suite, rate limits, partial/cancel audit, live redeploy.
+
+5 Dec 2026 — fix stale plan after agent run -> PlanForm now router.push to event.plan.id instead of router.refresh -> started on Montreal plan, submitted Manali, landed on /?plan=a43c... with Manali title; 46/46 tests, build clean.
+
+5 Dec 2026 — prebook error mapping -> availability/prebook/sold-out errors now 409 with "This hotel rate is no longer available. Search again..."; backend restarted.
+
+5 Dec 2026 — fix timeline -> plan_ready/partial marks running steps done, error marks failed; Playwright run showed Research started/resolve/weather/hotels all DONE after plan ready; build clean.

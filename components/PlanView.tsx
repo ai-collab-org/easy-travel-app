@@ -75,7 +75,15 @@ export default function PlanView({ row }: { row: PlanRow }) {
     : row;
 
   return (
-    <section className="plan" id="plan">
+    <section className="plan" id="plan" data-plan-id={row.id}>
+      {row.agent_status === "partial" ? (
+        <p className="agent-partial-banner" role="status">
+          Research stopped at the tool limit. This partial plan keeps what was
+          gathered; run it again to complete the research.
+        </p>
+      ) : null}
+      <div className="plan-layout">
+      <aside className="plan-rail">
       <div className="plan-head">
         <div>
           <p className="eyebrow">Generated plan</p>
@@ -112,7 +120,9 @@ export default function PlanView({ row }: { row: PlanRow }) {
         </div>
         <DownloadButtons planId={row.id} />
       </div>
+      </aside>
 
+      <div className="plan-main">
       <p className="plan-summary">{row.plan.summary}</p>
 
       <HotelSection key={row.id} row={clientRow} />
@@ -174,6 +184,25 @@ export default function PlanView({ row }: { row: PlanRow }) {
         ))}
       </div>
 
+      {row.agent_trace?.length ? (
+        <details className="agent-trace">
+          <summary>How this plan was made</summary>
+          <ul>
+            {row.agent_trace.map((step, i) => (
+              <li key={`${step.tool}-${i}`}>
+                <span>{step.tool}</span>
+                <span>
+                  {step.status} · {step.summary}
+                  {typeof step.durationMs === "number"
+                    ? ` · ${step.durationMs} ms`
+                    : ""}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+
       <div className="plan-labels">
         <p>
           <strong>Suggestion, not a fact.</strong> Meals and sightseeing are
@@ -190,6 +219,8 @@ export default function PlanView({ row }: { row: PlanRow }) {
           forecast window; later days are marked unavailable. Verify a hotel
           price before relying on it.
         </p>
+      </div>
+      </div>
       </div>
     </section>
   );

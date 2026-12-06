@@ -1,7 +1,6 @@
-.env.local
-.env*.local
-node_modules
-.next
-.vercel
-hello-agent
-*.tsbuildinfo
+/backend/
+/shots/
+/scripts/
+/node_modules/
+/.next/
+/.git/

@@ -1,10 +1,10 @@
 import PlanForm from "@/components/PlanForm";
 import PlanView from "@/components/PlanView";
 import StatePanel from "@/components/StatePanel";
-import { readSupabaseConfig } from "@/lib/config";
+import Logo from "@/components/Logo";
+import { fetchPlansServer } from "@/lib/api";
 import { prettyDate } from "@/lib/format";
 import { resolveScreen, type PlanRow } from "@/lib/screen";
-import { createServerClient } from "@/lib/supabase";
 
 export const dynamic = "force-dynamic";
 
@@ -13,21 +13,16 @@ export default async function Home({
 }: {
   searchParams: Promise<{ plan?: string }>;
 }) {
-  const config = readSupabaseConfig();
+  const result = await fetchPlansServer();
   let rows: PlanRow[] = [];
   let error: string | null = null;
-
-  if (config.ok) {
-    const supabase = createServerClient(config.url, config.key);
-    const { data, error: queryError } = await supabase
-      .from("plans")
-      .select("*")
-      .order("created_at", { ascending: false })
-      .order("id", { ascending: false })
-      .limit(20);
-    if (queryError) error = queryError.message;
-    else rows = (data ?? []) as PlanRow[];
-  }
+  const config = result.ok
+    ? { ok: true as const }
+    : result.setting
+      ? { ok: false as const, setting: result.setting }
+      : { ok: true as const };
+  if (result.ok) rows = result.rows;
+  else if (!result.setting) error = result.message ?? "The backend did not answer.";
 
   const state = resolveScreen(config, error, rows);
   const params = await searchParams;
@@ -40,35 +35,25 @@ export default async function Home({
     <div className="site">
       <header className="site-header">
         <div className="shell header-inner">
-          <div className="brand">
-            <span className="brand-mark" aria-hidden="true">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
-                <path
-                  d="M12 2.5 21 21l-9-4-9 4 9-18.5Z"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  strokeLinejoin="round"
-                />
-                <path d="M12 17v-5" stroke="currentColor" strokeWidth="1.8" />
-              </svg>
-            </span>
-            <span>
-              <span className="brand-name">Easy Travel</span>
-              <span className="brand-tag">AI itinerary</span>
-            </span>
-          </div>
-          <span className="header-note">Saved plans · Excel & PDF</span>
+          <a className="brand" href="/" aria-label="Travio home">
+            <Logo />
+          </a>
+          <nav className="site-nav" aria-label="Main">
+            <a href="#plan">Plan a trip</a>
+            <a href="#hotels">Hotels</a>
+            <a href="#downloads">Downloads</a>
+          </nav>
+          <span className="header-note">Live hotels · Excel & PDF</span>
         </div>
       </header>
 
       <section className="hero">
         <div className="shell hero-inner">
-          <p className="hero-eyebrow">Easy Travel AI Agent App</p>
+          <p className="hero-eyebrow">Travio · live hotel prices</p>
           <h1 className="hero-title">Plan the days, not just the destination.</h1>
           <p className="hero-sub">
-            Pick a place, your dates and your travellers. Get a day-by-day
-            itinerary, real hotel photos and live prices, then download it as
-            Excel or PDF.
+            Pick a place, your dates and travellers. Compare live hotel prices
+            in your currency, then take the plan with you as Excel or PDF.
           </p>
         </div>
       </section>
@@ -115,7 +100,7 @@ export default async function Home({
             (CC BY 4.0). Daily costs are estimates for one person, excluding the
             hotel. Hotel photos and prices come from Nuitee; nothing is booked.
           </p>
-          <p>Easy Travel AI Agent App</p>
+          <p>Travio</p>
         </div>
       </footer>
     </div>

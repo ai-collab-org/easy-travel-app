@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
-import { Fraunces, Public_Sans } from "next/font/google";
+import { Manrope, Public_Sans } from "next/font/google";
 import "./globals.css";
 
-const display = Fraunces({
+const display = Manrope({
   subsets: ["latin"],
   variable: "--font-display",
+  weight: ["600", "700", "800"],
   display: "swap",
 });
 
@@ -15,9 +16,9 @@ const body = Public_Sans({
 });
 
 export const metadata: Metadata = {
-  title: "Easy Travel — AI itinerary",
+  title: "Travio — plan the days",
   description:
-    "Pick a place, dates and travellers; get a day-by-day itinerary, live hotel prices in your currency, and download it as Excel or PDF.",
+    "Travio turns a destination and dates into a day-by-day plan with live hotel prices, photos and Excel or PDF downloads.",
 };
 
 export default function RootLayout({
