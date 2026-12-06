@@ -11,7 +11,7 @@ from fastapi import HTTPException
 from .config import settings
 from .geo import geocode_place
 from .models import CreatePlanRequest, Plan, Weather
-from .nuitee import search_offers
+from .nuitee import search_offers, search_places
 from .plan_service import (
     _parse_json,
     preference_summary,
@@ -184,6 +184,17 @@ async def run_agent(req: CreatePlanRequest, emit: Emit = _noop) -> dict:
                         "country": req.place.country or geo.get("country"),
                     }
                 )
+            if not resolved.place_id:
+                try:
+                    matches = await search_places(
+                        f"{resolved.name}{', ' + resolved.address if resolved.address else ''}"
+                    )
+                    if matches:
+                        resolved = resolved.model_copy(
+                            update={"place_id": matches[0]["placeId"]}
+                        )
+                except Exception:
+                    pass
             result = {
                 "ok": True,
                 "name": resolved.name,

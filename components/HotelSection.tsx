@@ -145,7 +145,11 @@ export default function HotelSection({ row }: { row: PlanRow }) {
     setOffers(row.hotel_offers ?? []);
     setSearched(row.hotel_offers !== null);
     setShowAll(false);
-    if (!row.hotel && row.place_id && row.hotel_offers === null) {
+    if (!row.hotel && !row.place_id) {
+      setError(
+        "Live hotels are unavailable for this plan. Pick the destination again and generate a new plan.",
+      );
+    } else if (!row.hotel && row.place_id && row.hotel_offers === null) {
       void search();
     }
     // Run once per plan id.
