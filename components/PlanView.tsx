@@ -75,7 +75,7 @@ export default function PlanView({ row }: { row: PlanRow }) {
     : row;
 
   return (
-    <section className="plan" id="plan">
+    <section className="plan" id="plan" data-plan-id={row.id}>
       {row.agent_status === "partial" ? (
         <p className="agent-partial-banner" role="status">
           Research stopped at the tool limit. This partial plan keeps what was

@@ -200,15 +200,29 @@ export default function PlanForm() {
           ? (event.plan as { id?: string })
           : null;
       if (plan?.id) {
-        router.push(`/?plan=${encodeURIComponent(plan.id)}`);
+        router.push(`/?plan=${encodeURIComponent(plan.id)}`, { scroll: false });
+        const started = Date.now();
+        const scrollWhenReady = () => {
+          const target = document.querySelector(
+            `[data-plan-id="${plan.id}"]`,
+          );
+          if (target) {
+            target.scrollIntoView({ behavior: "smooth", block: "start" });
+            return;
+          }
+          if (Date.now() - started < 6000) {
+            window.setTimeout(scrollWhenReady, 100);
+          }
+        };
+        scrollWhenReady();
       } else {
         router.refresh();
+        window.setTimeout(() => {
+          document
+            .getElementById("plan")
+            ?.scrollIntoView({ behavior: "smooth", block: "start" });
+        }, 350);
       }
-      window.setTimeout(() => {
-        document
-          .getElementById("plan")
-          ?.scrollIntoView({ behavior: "smooth", block: "start" });
-      }, 350);
     };
 
     try {
