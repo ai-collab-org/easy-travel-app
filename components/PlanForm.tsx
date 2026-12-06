@@ -87,6 +87,8 @@ export default function PlanForm() {
   const [place, setPlace] = useState<Place | null>(null);
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
+  const [startLocation, setStartLocation] = useState("");
+  const [commuteMode, setCommuteMode] = useState<"car" | "fly_then_rent">("car");
   const [adults, setAdults] = useState(2);
   const [childAges, setChildAges] = useState<number[]>([]);
   const [rooms, setRooms] = useState(1);
@@ -171,6 +173,10 @@ export default function PlanForm() {
       setError("Choose both dates.");
       return;
     }
+    if (!startLocation.trim()) {
+      setError("Enter your starting location.");
+      return;
+    }
     if (!split.ok) {
       setError(split.message);
       return;
@@ -215,6 +221,34 @@ export default function PlanForm() {
           }
         };
         scrollWhenReady();
+    try {
+      const result = await apiCreatePlan({
+        place: {
+          placeId: place.placeId,
+          name: place.name,
+          address: place.address || undefined,
+          country: place.country ?? undefined,
+          lat: place.lat ?? undefined,
+          lon: place.lon ?? undefined,
+          timezone: place.timezone ?? undefined,
+        },
+        start,
+        end,
+        startLocation: startLocation.trim(),
+        commuteMode,
+        adults,
+        childrenAges: childAges,
+        rooms,
+        purpose,
+        interests,
+        pace,
+        nationality,
+        currency,
+        budgetMin: min,
+        budgetMax: max,
+      });
+      if (!result.ok) {
+        setError(result.message);
       } else {
         router.refresh();
         window.setTimeout(() => {
@@ -399,6 +433,49 @@ export default function PlanForm() {
                 setError(null);
               }}
             />
+          </div>
+
+          <div className="field field-wide">
+            <label htmlFor="startLocation">Starting location</label>
+            <input
+              id="startLocation"
+              className="input"
+              type="text"
+              autoComplete="street-address"
+              placeholder="City, airport or address"
+              value={startLocation}
+              onChange={(e) => {
+                setStartLocation(e.target.value);
+                setError(null);
+              }}
+            />
+            <p className="hint">Used as the first point of each route.</p>
+          </div>
+
+          <div className="field field-wide">
+            <span className="label-text">Mode of travel</span>
+            <div className="segmented" role="radiogroup" aria-label="Mode of travel">
+              <label className={`segment${commuteMode === "car" ? " segment-on" : ""}`}>
+                <input
+                  type="radio"
+                  name="commuteMode"
+                  value="car"
+                  checked={commuteMode === "car"}
+                  onChange={() => setCommuteMode("car")}
+                />
+                Car
+              </label>
+              <label className={`segment${commuteMode === "fly_then_rent" ? " segment-on" : ""}`}>
+                <input
+                  type="radio"
+                  name="commuteMode"
+                  value="fly_then_rent"
+                  checked={commuteMode === "fly_then_rent"}
+                  onChange={() => setCommuteMode("fly_then_rent")}
+                />
+                Fly, then rent a car
+              </label>
+            </div>
           </div>
         </div>
       </section>

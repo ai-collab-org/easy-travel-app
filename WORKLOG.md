@@ -28,6 +28,10 @@ Save + refresh -> `node scripts/flow.mjs` -> saved Braga, updated without reload
 
 Test rows removed -> `delete from plans where place in ('Porto','Braga')` -> 2 rows remain.
 
+Travel mode and route input -> added starting location, car/fly-rent selection, backend geocoding and Google Maps links -> `npm test` -> 46 pass; `npm run build` -> compiled, TypeScript clean, 4 routes.
+
+Python routing integration -> added OpenRouteService route calculation and travel fields -> `python -m compileall app` -> succeeded; `python -m pytest -q` -> 5 passed.
+
 Contrast -> `node scripts/contrast.mjs` -> 18/18 pass, lowest 5.57:1.
 
 Screenshots -> `node scripts/screenshot.mjs` -> `{375, demoRowVisible:true, horizontalOverflow:false}`; `{1440, demoRowVisible:true, horizontalOverflow:false}`.

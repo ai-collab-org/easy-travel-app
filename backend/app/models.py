@@ -28,6 +28,8 @@ class CreatePlanRequest(ApiModel):
     place: PlaceRequest
     start: str
     end: str
+    start_location: str = ""
+    commute_mode: Literal["car", "fly_then_rent"] = "car"
     adults: int = Field(ge=1, le=9)
     children_ages: list[int] = Field(default_factory=list)
     rooms: int = Field(ge=1, le=5)
@@ -103,11 +105,17 @@ class Day(ApiModel):
     travel_time: str
     cost: float = Field(gt=0)
     sightseeing: str
+    commute_type: str | None = None
+    actual_travel_time: int | None = None
+    route_geometry: list | None = None
+    route_url: str | None = None
 
 
 class Plan(ApiModel):
     summary: str
     days: list[Day]
+    commute_mode: str | None = None
+    total_distance: float | None = None
 
 
 class TaxLine(ApiModel):
