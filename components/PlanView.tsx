@@ -1,7 +1,8 @@
-import { WEATHER_MISSING, type Day } from "@/lib/plan";
+import { WEATHER_MISSING, type Day, type RoutePoint } from "@/lib/plan";
 import { countryName, interestLabel } from "@/lib/options";
 import { formatMoney } from "@/lib/money";
 import type { PlanRow } from "@/lib/screen";
+import { googleMapsDirectionsUrls } from "@/lib/maps";
 import HotelSection from "@/components/HotelSection";
 import DownloadButtons from "@/components/DownloadButtons";
 
@@ -47,6 +48,45 @@ function weatherLine(day: Day): string {
   return `${label} · ${Math.round(day.weather.tmin)}–${Math.round(
     day.weather.tmax,
   )} °C${rain}`;
+}
+
+function routeDuration(seconds: number): string {
+  const minutes = Math.round(seconds / 60);
+  const hours = Math.floor(minutes / 60);
+  const remainingMinutes = minutes % 60;
+  return hours
+    ? `${hours} hr${remainingMinutes ? ` ${remainingMinutes} min` : ""}`
+    : `${minutes} min`;
+}
+
+function routeDistance(meters: number): string {
+  return `${(meters / 1000).toFixed(1)} km`;
+}
+
+function GoogleMapsLinks({ points }: { points: RoutePoint[] }) {
+  const urls = googleMapsDirectionsUrls(points);
+  return (
+    <>
+      {urls.map((url, index) => (
+        <a
+          className="route-link"
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          key={url}
+        >
+          {urls.length === 1
+            ? "Open route in Google Maps"
+            : `Google Maps leg ${index + 1} of ${urls.length}`}
+        </a>
+      ))}
+      {urls.length > 1 ? (
+        <p className="route-note">
+          Open the Google Maps legs in order to follow the full route.
+        </p>
+      ) : null}
+    </>
+  );
 }
 
 function travellerText(row: PlanRow): string {
@@ -118,7 +158,7 @@ export default function PlanView({ row }: { row: PlanRow }) {
             </p>
           ) : null}
         </div>
-        <DownloadButtons planId={row.id} />
+        <DownloadButtons planId={row.id} plan={row.plan} placeName={row.place} />
       </div>
       </aside>
 
@@ -159,7 +199,49 @@ export default function PlanView({ row }: { row: PlanRow }) {
 
                 <div>
                   <h3 className="label">Moving around</h3>
-                  <p className="body-text">{day.travelTime}</p>
+                  {day.routeStatus === "ready" &&
+                  day.routeDurationSeconds != null &&
+                  day.routeDistanceMeters != null ? (
+                    <>
+                      <p className="body-text">
+                        Approx. drive: {routeDuration(day.routeDurationSeconds)} ·{" "}
+                        {routeDistance(day.routeDistanceMeters)}
+                      </p>
+                      <p className="route-points">
+                        {(day.routePoints ?? [])
+                          .map((point) => point.name)
+                          .join(" → ")}
+                      </p>
+                      {day.routeUrl ? (
+                        <a
+                          className="route-link"
+                          href={day.routeUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          Open route in OpenStreetMap
+                        </a>
+                      ) : null}
+                      <GoogleMapsLinks points={day.routePoints ?? []} />
+                      <p className="route-note">
+                        The estimate above uses OSRM road data; Google Maps may
+                        recalculate directions and timing. Flights and live traffic
+                        are excluded. Map data © OpenStreetMap contributors.
+                      </p>
+                    </>
+                  ) : (
+                    <p className="body-text">
+                      {day.routeMessage ??
+                        (row.hotel
+                          ? "A route estimate is not available for this day."
+                          : "Select a hotel to calculate routes for the itinerary.")}
+                    </p>
+                  )}
+                  {(day.unmatchedStops?.length ?? 0) > 0 ? (
+                    <p className="route-note">
+                      Not shown on the map: {day.unmatchedStops?.join(", ")}.
+                    </p>
+                  ) : null}
                 </div>
 
                 <div>

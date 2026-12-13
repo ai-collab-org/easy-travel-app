@@ -1,5 +1,6 @@
 import type { HotelOffer, HotelSnapshot } from "./hotel.ts";
 import type { PlanRow } from "./screen.ts";
+import type { RouteLocation } from "./input.ts";
 
 function serverConfig() {
   const base = (process.env.PYTHON_API_URL ?? "").replace(/\/+$/, "");
@@ -71,6 +72,40 @@ export async function apiSearchHotels(body: unknown): Promise<
     return { ok: true, offers: json.offers ?? [] };
   } catch {
     return { ok: false, message: "The hotel search is not reachable." };
+  }
+}
+
+export async function apiSearchRouteLocations(
+  query: string,
+  options: {
+    airportOnly: boolean;
+    near?: { lat: number; lon: number } | null;
+    destination?: string;
+  },
+  signal?: AbortSignal,
+): Promise<
+  | { ok: true; results: RouteLocation[] }
+  | { ok: false; message: string }
+> {
+  const params = new URLSearchParams({
+    q: query,
+    airportOnly: String(options.airportOnly),
+  });
+  if (options.destination) params.set("destination", options.destination);
+  if (options.near) {
+    params.set("nearLat", String(options.near.lat));
+    params.set("nearLon", String(options.near.lon));
+  }
+  try {
+    const res = await fetch(`/api/backend/route-locations?${params}`, { signal });
+    if (!res.ok) return { ok: false, message: await readError(res) };
+    const json = (await res.json()) as { results?: RouteLocation[] };
+    return { ok: true, results: json.results ?? [] };
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw error;
+    }
+    return { ok: false, message: "Starting-location search is unavailable." };
   }
 }
 

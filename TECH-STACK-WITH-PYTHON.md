@@ -1,7 +1,7 @@
 # TECH-STACK-WITH-PYTHON — Travio
 
-**Status:** DRAFT, v6 · Written 3 December 2026 · Updated 5 December 2026 · Inputs: `PRD.md` (Rev 13) and **100 users**.
-**Scope:** Travio is a Next.js/TypeScript frontend plus a Python REST backend; the split is live at `https://travio-app-steel.vercel.app` with the API on Render. This revision adds the LLM-driven, bounded research loop.
+**Status:** DRAFT, v8 · Written 3 December 2026 · Updated 13 December 2026 · Inputs: `PRD.md` (Rev 17) and **100 users**.
+**Scope:** Travio is a Next.js/TypeScript frontend plus a Python REST backend; the split is live at `https://travio-app-steel.vercel.app` with the API on Render. This revision adds Google Maps directions links and a KML export for Google My Maps alongside the existing OpenStreetMap routing.
 **Implementation:** `IMPLEMENTATION-PLAN-WITH-PYTHON.md` — Steps 1–10 are built; **Phase H is implemented locally through Step 15; Step 16 safety/audit remains**.
 
 This document answers one question: **what do we build the split version with, and why that?** Every choice is paired with the constraint that forced it. Where a choice is only a preference, it is labelled as one.
@@ -9,6 +9,8 @@ This document answers one question: **what do we build the split version with, a
 > **Decision: pilot project, no user authentication.** The member accepts that plans are anonymous and the API is open to anyone who can reach it. This is a deliberate pilot trade-off, not an oversight. The mitigation is a Next.js server-side BFF plus rate limiting and provider spend caps. It is not a security boundary against a determined caller.
 
 > **Amendment, 5 Dec 2026 (agentic research loop).** The LLM chooses the research tools; FastAPI executes a fixed registry (`resolve_place`, `get_weather`, `search_hotels`) with validated arguments and a 6-round/8-call/2-hotel-search/180-second cap. Results return to the model until the plan is ready or the cap produces a labelled partial plan. A UI-only trace is shown over SSE; Prebook stays manual. PRD Q40–Q43.
+
+> **Amendment, 13 Dec 2026 (itinerary routes and maps).** Photon provides starting-location/airport autocomplete and venue geocoding from OpenStreetMap data. OSRM's Trip service returns an approximate optimized stop order, road geometry, distance and duration. The traveller selects an origin, or an arrival airport for fly-then-rent; after hotel selection the backend routes each day through the selected hotel and the geocoded itinerary stops. The flight is not routed or timed. Maps open as OpenStreetMap directions links; no tile service is embedded in Travio. Public services are best-effort and have no SLA. Q47.
 
 > **Verified facts from the current build.** Nuitee sandbox endpoints (places, hotels, rates, prebook, hotel details) were exercised on 1 Dec 2026; rates/prebook work in INR, USD, CAD, AUD and EUR. The split is live at `https://travio-app-steel.vercel.app` with the Render API at `https://travio-api-3zmf.onrender.com`. The current DeepSeek model passed a two-turn tool-call smoke test on 5 Dec (valid `get_weather` call, then used the result), but not the full reliability harness. Anything not verified is marked `UNVERIFIED`.
 
@@ -38,6 +40,8 @@ This document answers one question: **what do we build the split version with, a
 | C12 | **LLM chooses research tools; FastAPI executes** (PRD Q40) | LLM direct API calls, arbitrary endpoints, unbounded loops |
 | C13 | **Prebook and booking stay manual** (PRD Q42) | Agent prebook/booking tools |
 | C14 | **Trace is UI-only** (PRD Q42) | Supplier IDs/PII in Excel/PDF or logs |
+| C15 | **Every route point and duration must be provider-backed** (PRD Q47) | Free-text geocoding, invented coordinates/times, auto-selecting a hotel, claiming flight/traffic duration |
+| C16 | **Google map views consume the saved provider-backed route** (PRD Q48) | A new Google routing dependency, API key, automatic Google-account access, omitted stops, or confusing Google's recalculated times with OSRM estimates |
 
 **Assumptions**
 
@@ -60,6 +64,8 @@ flowchart LR
   P -->|service role| S[(Supabase Postgres)]
   P -->|places, rates, photos, prebook| H[Nuitee Connect]
   P -->|forecast + geocode| W[Open-Meteo]
+  P -->|venue geocode| G[Photon / OpenStreetMap]
+  P -->|route optimization + durations| R[OSRM]
   P -->|tool schemas + results| M[LLM provider]
   M -->|tool_calls| P
   P -->|SSE events| N
@@ -76,6 +82,7 @@ flowchart LR
 5. Hotel photos remain **direct supplier URLs in the browser**. Python returns whitelisted URLs, not image bytes, except for the single photo embedded in a PDF.
 6. Agent events are streamed over SSE from FastAPI through the BFF; the final/partial plan is persisted.
 7. Downloaded files are produced by Python and streamed back through the BFF.
+8. Starting places, resolved itinerary stop coordinates, optimized road times and OpenStreetMap directions links are served by FastAPI; Photon and OSRM are called server-side. The frontend builds Google Maps directions links from ordered route points and creates a KML download for manual My Maps import; neither requires a Google API key.
 
 **Why the BFF rather than direct browser → Python**
 
@@ -182,7 +189,8 @@ flowchart LR
   - a host request timeout above the longest model call (ideally 300 s). If the host caps requests below that, plan generation must move to a background job before cutover.
 - **Environment:**
   - Next server: `PYTHON_API_URL`, `INTERNAL_API_TOKEN`; no model, hotel or Supabase keys.
-  - Python: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `MODEL_API_KEY`, `MODEL_ID`, `MODEL_BASE_URL`, `HOTEL_API_KEY`, `HOTEL_API_BASE_URL`, `INTERNAL_API_TOKEN`, optional `SENTRY_DSN`.
+  - Python: `SUPABASE_URL`, `SUPABASE_KEY`, `MODEL_API_KEY`, `MODEL_ID`, `MODEL_BASE_URL`, `HOTEL_API_KEY`, `HOTEL_API_BASE_URL`, `INTERNAL_API_TOKEN`, optional `SENTRY_DSN`.
+  - Optional routing overrides: `PHOTON_BASE_URL=https://photon.komoot.io` and `OSRM_BASE_URL=https://router.project-osrm.org`; public pilot defaults need no key.
 - **Release order:** deploy Python, verify `/health` and one read-only endpoint, then deploy Next. Keep the previous Vercel deployment as rollback.
 - **Rejected:** a monorepo deploy that rebuilds both on every push without separate health checks; one host running Next and Python under a process manager (more moving parts than two managed services).
 
@@ -213,6 +221,23 @@ flowchart LR
 - **Safety:** tool results are untrusted data; truncate and label them. Prompt-injection fixtures are part of the test suite. Rate limits and per-run spend ceilings are mandatory.
 - **Rejected:** letting the LLM call HTTP directly; unbounded autonomy; auto-prebook; putting the trace in the PDF/Excel.
 
+### 3.14 Itinerary routing — Photon + OSRM + OpenStreetMap directions (Q47)
+
+- **Place autocomplete and venue lookup:** Photon (`https://photon.komoot.io/api/`) returns OpenStreetMap-backed features. Query it server-side with a Travio User-Agent and cache results in process. Starting points must be selected from results. In fly-then-rent mode, only OSM `aeroway=aerodrome`/`airport` features are offered, and the traveller must choose an arrival airport. Bias airport and stop lookups toward the selected destination.
+- **Structured stops:** the model returns each day's restaurant and attraction names as typed stop records; it never provides coordinates. FastAPI resolves those names through Photon near the selected destination. A hotel route point is taken only from the selected Nuitee hotel record. Unmatched/ambiguous points are omitted and shown in the UI.
+- **Road route and order:** OSRM Trip API (`https://router.project-osrm.org/trip/v1/driving/`) receives coordinates in longitude,latitude order. For day one, start and end are fixed to the selected origin/arrival airport and selected hotel; the approximate trip solver orders intermediate stops. Later days start/end at the selected hotel and optimize their stop loop. Per-day output stores provider duration/distance, ordered matched points, route geometry and an OpenStreetMap directions URL. Hotel selection triggers route calculation and persistence; route failure must not undo the hotel selection.
+- **Fly-then-rent:** the first day is a driving route from the selected arrival airport. No flight segment, airline, airborne time or airport buffer is fabricated. All later days are car routes from/to the selected hotel.
+- **External map:** link to OpenStreetMap directions using the returned ordered coordinates; the map provider displays the route and markers. Label the data attribution to OpenStreetMap contributors. Travio does not embed map tiles or proxy them.
+- **Truth and failure:** never use the prior hard-coded 30-minute/15-km fallback. If Photon cannot match the origin/airport or a stop, or OSRM returns no route/times, persist a labelled unavailable route state. Do not silently drop a point; display the omitted count/names. Duration is an OSM road-data estimate, not live traffic or a guaranteed arrival time.
+- **Public-service limits:** Photon may throttle extensive use and does not guarantee availability; OSM public tile servers are not unrestricted free hosting. Route links open OSM in the user's browser, so Travio makes no tile requests. For stronger reliability or higher volume, configure dedicated/self-hosted Photon and OSRM endpoints.
+- **Configuration:** `PHOTON_BASE_URL` defaults to `https://photon.komoot.io`; `OSRM_BASE_URL` defaults to `https://router.project-osrm.org`. Neither needs an API key. Both may point to compatible hosted/self-hosted services. These are backend-only settings; no key is sent to the browser.
+
+### 3.15 Google Maps directions and My Maps KML export (Q48)
+
+- **Google Maps directions:** build universal Maps URLs from the provider-ordered `routePoints`, using coordinates and `travelmode=driving`; no Maps API key or Google SDK. Limit each link to three intermediate waypoints for mobile-browser compatibility. Split longer routes into consecutive legs whose shared endpoint preserves continuity and every route point; clearly label multi-leg links. Google recalculates its own directions/time when opened; the app continues to label the displayed duration/distance as OSRM estimates.
+- **My Maps:** generate KML client-side from each route-ready day's validated `routePoints` and OSRM `routeGeometry`. Use one folder per day, placemarks for provider-backed points, and a LineString only when provider geometry is available. The traveller imports the downloaded KML into My Maps and controls sharing there. Do not request Google sign-in, create maps through undocumented endpoints, or make a private trip public.
+- **Data contract:** retain `routeGeometry` in the frontend's parsed `Day` schema; KML and Google URLs must not be built from model-provided coordinates, unavailable routes, or unvalidated strings. No new backend service, credentials, or deployment configuration is required.
+
 ---
 
 ## 4. API surface
@@ -223,13 +248,14 @@ All endpoints are under `/api/v1` and return JSON, except the two export endpoin
 |---|---|---|---|
 | GET | `/health` | Liveness | 200, no DB/upstream call |
 | GET | `/places?q=` | Nuitee type-ahead | Query length ≥ 2; max 8; fallback to Open-Meteo geocoding with empty `placeId` |
+| GET | `/route-locations?q=&airportOnly=&destination=&nearLat=&nearLon=` | Starting place / arrival airport autocomplete | Photon results; airport mode filters OSM aerodrome features within 250 km of destination; selected result required |
 | POST | `/plans/stream` | Start an agent run | SSE events; bounded tool loop; final or partial plan |
 | POST | `/plans` | Non-streaming fallback | Same agent path; returns the saved plan |
 | GET | `/plans?limit=20` | Recent plans | Newest first; bounded limit |
 | GET | `/plans/{id}` | One plan + agent trace/status | 404 when missing; trace redacted |
 | POST | `/hotels/search` | Live rates | `placeId`, dates, occupancy, nationality, currency, purpose; returns ≤10 offers |
 | GET | `/hotels/{hotelId}/photos` | Hotel/room photos | Cap 12 + 4; supplier-host check; Nuitee URLs only |
-| POST | `/plans/{id}/hotel` | Prebook + save selected offer | Verifies offer; refuses currency mismatch; stores snapshot |
+| POST | `/plans/{id}/hotel` | Prebook + save selected offer + route | Verifies offer; refuses currency mismatch; stores snapshot and recalculates daily routes |
 | GET | `/plans/{id}/exports/xlsx` | Excel | Text-only, hotel block, notes; no IDs |
 | GET | `/plans/{id}/exports/pdf` | PDF | A4, one hotel photo/placeholder, labels; no IDs |
 
@@ -261,6 +287,9 @@ The existing `public.plans` table is reused without a rewrite:
 `id`, `created_at`, `place`, `country`, `place_id`, `lat`, `lon`, `timezone`, `start_date`, `end_date`, `preference`, `source`, `plan` (jsonb), `adults`, `children_ages`, `rooms`, `purpose`, `preferences` (jsonb), `nationality`, `currency`, `budget_min`, `budget_max`, `hotel` (jsonb), plus Phase H: `agent_status` (`complete|partial|failed`) and `agent_trace` (jsonb: tool, status, duration, result count, error; no supplier IDs/PII).
 
 - `plan.days[].cost` is the daily estimate in the plan currency.
+- `plan.days[].stops` contains model-proposed `{name, kind}` records with no model-supplied coordinates. `routeStatus`, `routePoints`, `routeDurationSeconds`, `routeDistanceMeters`, `routeGeometry` and `routeUrl` are provider output stored in the same plan JSON.
+- `preferences` stores the selected `commuteMode` and autocomplete origin `{name,address,lat,lon,isAirport}`. These inputs are required to rebuild a route and remain attached to the saved plan.
+- Each `HotelOffer` carries the supplier's hotel latitude/longitude for map routing; coordinates are never generated by the model.
 - `hotel` holds the selected offer snapshot, including supplier IDs. Supplier IDs stay in the database and are never rendered in the UI or downloads.
 - Python owns inserts/updates. The frontend has no database credentials.
 - The service-role key is server-side only. No anon policies are added for this flow.
@@ -292,6 +321,8 @@ The existing `public.plans` table is reused without a rewrite:
 | Nuitee sandbox | Test data, not bookable; places billed per request on live | Existing sandbox note stays |
 | Model provider | Free quotas are per minute/day and can be exhausted | One retry only; surface the provider error as a 502/429 with a plain message |
 | Nuitee rates | Sandbox returns test inventory | No live key yet |
+| Photon | Public search is best-effort and may throttle | Use a dedicated/self-hosted endpoint when needed |
+| OSRM demo | Public routing is best-effort, no SLA | Use a dedicated/self-hosted endpoint when route reliability/volume requires it |
 | Python image | Container size includes ReportLab/OpenPyXL | Keep the image slim (`python:3.12-slim`) |
 
 ---

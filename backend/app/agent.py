@@ -83,12 +83,13 @@ Policy:
 - Stop calling tools when you have enough research.
 
 When you are ready, reply with JSON only, no markdown, matching:
-{"summary":string,"days":[{"date":"YYYY-MM-DD","weather":{"tmax":number,"tmin":number,"code":number,"precip":number|null}|null,"meals":string[],"travelTime":string,"cost":number,"sightseeing":string}],"recommendedHotelId":string|null}
+{"summary":string,"days":[{"date":"YYYY-MM-DD","weather":{"tmax":number,"tmin":number,"code":number,"precip":number|null}|null,"meals":string[],"travelTime":string,"cost":number,"sightseeing":string,"stops":[{"name":string,"kind":"restaurant"|"attraction"}]}],"recommendedHotelId":string|null}
 
 Rules for the final plan:
 - Exactly one day per date in the trip, in order.
 - cost is one estimate per person per day in the trip currency, meals and local transport only, excluding the hotel.
 - meals: 2 short suggestions, no prices. travelTime: one short string. sightseeing: 2–3 sentences of suggestions, no prices or opening-time claims.
+- stops: up to 5 real restaurant or attraction names that fit that day's sightseeing, each tagged with its kind. Do not invent addresses or coordinates; the app will verify each name using a map provider.
 - Copy weather exactly from the tool. If a date has no weather, set weather to null.
 - recommendedHotelId must be a hotelId returned by search_hotels, or null. Do not invent it.
 - There is no hotel field in the plan. Do not put hotel prices in the prose.
@@ -407,7 +408,12 @@ async def run_agent(req: CreatePlanRequest, emit: Emit = _noop) -> dict:
         "children_ages": req.children_ages,
         "rooms": req.rooms,
         "purpose": req.purpose,
-        "preferences": {"interests": req.interests, "pace": req.pace},
+        "preferences": {
+            "interests": req.interests,
+            "pace": req.pace,
+            "commuteMode": req.commute_mode,
+            "startLocation": req.start_location.model_dump(by_alias=True),
+        },
         "nationality": req.nationality,
         "currency": req.currency,
         "budget_min": req.budget_min,

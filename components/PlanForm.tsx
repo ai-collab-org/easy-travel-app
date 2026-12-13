@@ -2,9 +2,13 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { streamAgentRun, type AgentEvent } from "@/lib/api";
+import {
+  apiSearchRouteLocations,
+  streamAgentRun,
+  type AgentEvent,
+} from "@/lib/api";
 import { horizonEnd } from "@/lib/dates";
-import { splitOccupancies } from "@/lib/input";
+import { splitOccupancies, type RouteLocation } from "@/lib/input";
 import { CURRENCIES } from "@/lib/money";
 import {
   COUNTRIES,
@@ -87,6 +91,13 @@ export default function PlanForm() {
   const [place, setPlace] = useState<Place | null>(null);
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
+  const [startLocationQuery, setStartLocationQuery] = useState("");
+  const [startLocation, setStartLocation] = useState<RouteLocation | null>(null);
+  const [startLocationOptions, setStartLocationOptions] = useState<RouteLocation[]>([]);
+  const [startLocationOpen, setStartLocationOpen] = useState(false);
+  const [startLocationLoading, setStartLocationLoading] = useState(false);
+  const [startLocationError, setStartLocationError] = useState<string | null>(null);
+  const [commuteMode, setCommuteMode] = useState<"car" | "fly_then_rent">("car");
   const [adults, setAdults] = useState(2);
   const [childAges, setChildAges] = useState<number[]>([]);
   const [rooms, setRooms] = useState(1);
@@ -104,6 +115,7 @@ export default function PlanForm() {
     { tool: string; status: "running" | "ok" | "error"; summary?: string }[]
   >([]);
   const abort = useRef<AbortController | null>(null);
+  const locationAbort = useRef<AbortController | null>(null);
   const runAbort = useRef<AbortController | null>(null);
 
   const today = useMemo(localToday, []);
@@ -139,6 +151,63 @@ export default function PlanForm() {
   }, [query, place]);
 
   useEffect(() => {
+    const q = startLocationQuery.trim();
+    if (startLocation || q.length < 2) {
+      setStartLocationOptions([]);
+      setStartLocationOpen(false);
+      setStartLocationLoading(false);
+      return;
+    }
+    let controller: AbortController | null = null;
+    const timer = setTimeout(() => {
+      locationAbort.current?.abort();
+      controller = new AbortController();
+      locationAbort.current = controller;
+      setStartLocationLoading(true);
+      setStartLocationError(null);
+      void apiSearchRouteLocations(
+        q,
+        {
+          airportOnly: commuteMode === "fly_then_rent",
+          destination: place
+            ? [place.name, place.country].filter(Boolean).join(", ")
+            : "",
+          near:
+            place?.lat != null && place.lon != null
+              ? { lat: place.lat, lon: place.lon }
+              : null,
+        },
+        controller.signal,
+      )
+        .then((result) => {
+          if (controller?.signal.aborted) return;
+          if (!result.ok) {
+            setStartLocationOptions([]);
+            setStartLocationError(result.message);
+            return;
+          }
+          setStartLocationOptions(result.results);
+          setStartLocationOpen(true);
+        })
+        .catch((error: unknown) => {
+          if (controller?.signal.aborted) return;
+          setStartLocationError(
+            error instanceof Error
+              ? error.message
+              : "Starting-location search is unavailable.",
+          );
+        })
+        .finally(() => {
+          if (!controller?.signal.aborted) setStartLocationLoading(false);
+        });
+    }, 250);
+    return () => {
+      clearTimeout(timer);
+      controller?.abort();
+    };
+  }, [startLocationQuery, startLocation, commuteMode, place]);
+
+  useEffect(() => {
     if (rooms > maxRooms) setRooms(maxRooms);
   }, [maxRooms, rooms]);
 
@@ -169,6 +238,14 @@ export default function PlanForm() {
     }
     if (!start || !end) {
       setError("Choose both dates.");
+      return;
+    }
+    if (!startLocation) {
+      setError("Pick a starting location from the suggestions.");
+      return;
+    }
+    if (commuteMode === "fly_then_rent" && !startLocation.isAirport) {
+      setError("Pick an arrival airport for fly-then-rent.");
       return;
     }
     if (!split.ok) {
@@ -215,13 +292,6 @@ export default function PlanForm() {
           }
         };
         scrollWhenReady();
-      } else {
-        router.refresh();
-        window.setTimeout(() => {
-          document
-            .getElementById("plan")
-            ?.scrollIntoView({ behavior: "smooth", block: "start" });
-        }, 350);
       }
     };
 
@@ -239,6 +309,8 @@ export default function PlanForm() {
           },
           start,
           end,
+          startLocation,
+          commuteMode,
           adults,
           childrenAges: childAges,
           rooms,
@@ -350,6 +422,8 @@ export default function PlanForm() {
                         onClick={() => {
                           setPlace(option);
                           setQuery(placeLabel(option));
+                          setStartLocation(null);
+                          setStartLocationQuery("");
                           setOpen(false);
                           setOptions([]);
                         }}
@@ -399,6 +473,125 @@ export default function PlanForm() {
                 setError(null);
               }}
             />
+          </div>
+
+          <div className="field field-wide">
+            <label htmlFor="startLocation">
+              {commuteMode === "fly_then_rent"
+                ? "Arrival airport"
+                : "Starting location"}
+            </label>
+            <div className="combo">
+              <input
+                id="startLocation"
+                className="input"
+                type="text"
+                autoComplete="off"
+                placeholder={
+                  commuteMode === "fly_then_rent"
+                    ? "Search for an arrival airport…"
+                    : "Search for a city, airport or address…"
+                }
+                value={startLocationQuery}
+                aria-autocomplete="list"
+                aria-expanded={startLocationOpen}
+                aria-controls="route-location-list"
+                role="combobox"
+                onChange={(event) => {
+                  setStartLocationQuery(event.target.value);
+                  setStartLocation(null);
+                  setStartLocationOptions([]);
+                  setStartLocationError(null);
+                  setError(null);
+                }}
+                onFocus={() =>
+                  startLocationOptions.length > 0 && setStartLocationOpen(true)
+                }
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") setStartLocationOpen(false);
+                }}
+              />
+              {startLocationOpen && startLocationOptions.length > 0 ? (
+                <ul
+                  className="combo-list"
+                  id="route-location-list"
+                  role="listbox"
+                >
+                  {startLocationOptions.map((option, index) => (
+                    <li key={`${option.name}-${option.lat}-${option.lon}-${index}`}>
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected={false}
+                        className="combo-option"
+                        onClick={() => {
+                          setStartLocation(option);
+                          setStartLocationQuery(
+                            [option.name, option.address].filter(Boolean).join(", "),
+                          );
+                          setStartLocationOptions([]);
+                          setStartLocationOpen(false);
+                          setStartLocationError(null);
+                        }}
+                      >
+                        <span className="combo-name">{option.name}</span>
+                        <span className="combo-meta">
+                          {option.address || (option.isAirport ? "Airport" : "Map location")}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+            <p className="hint" aria-live="polite">
+              {startLocationLoading
+                ? "Searching map locations…"
+                : startLocationError ??
+                  (startLocationOpen && startLocationOptions.length === 0
+                    ? commuteMode === "fly_then_rent"
+                      ? "No nearby airports matched. Try another airport name."
+                      : "No map locations matched. Try another spelling."
+                    : commuteMode === "fly_then_rent"
+                      ? "Choose an airport near your destination; the first route starts there."
+                      : "Choose a suggestion. The first route starts at this selected location.")}
+            </p>
+          </div>
+
+          <div className="field field-wide">
+            <span className="label-text">Mode of travel</span>
+            <div className="segmented" role="radiogroup" aria-label="Mode of travel">
+              <label className={`segment${commuteMode === "car" ? " segment-on" : ""}`}>
+                <input
+                  type="radio"
+                  name="commuteMode"
+                  value="car"
+                  checked={commuteMode === "car"}
+                  onChange={() => {
+                    setCommuteMode("car");
+                    setStartLocation(null);
+                    setStartLocationQuery("");
+                    setStartLocationOptions([]);
+                  }}
+                />
+                Car
+              </label>
+              <label className={`segment${commuteMode === "fly_then_rent" ? " segment-on" : ""}`}>
+                <input
+                  type="radio"
+                  name="commuteMode"
+                  value="fly_then_rent"
+                  checked={commuteMode === "fly_then_rent"}
+                  onChange={() => {
+                    setCommuteMode("fly_then_rent");
+                    setStartLocation(null);
+                    setStartLocationQuery("");
+                    setStartLocationOptions([]);
+                  }}
+                />
+                Fly, then rent a car
+              </label>
+            </div>
           </div>
         </div>
       </section>

@@ -36,6 +36,8 @@ export const HotelOfferSchema = z.object({
   hotelId: z.string().min(1),
   name: z.string().min(1),
   address: z.string().default(""),
+  lat: z.number().nullable().optional(),
+  lon: z.number().nullable().optional(),
   stars: z.number().nullable().default(null),
   rating: z.number().nullable().default(null),
   photoUrl: z.string().nullable().default(null),

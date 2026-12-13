@@ -3,8 +3,20 @@
 import { useState } from "react";
 import { apiEmailPlan, exportHref } from "@/lib/api";
 import { validEmail } from "@/lib/booking";
+import { buildMyMapsKml, hasMyMapsRoutes, myMapsKmlFilename } from "@/lib/maps";
+import type { Plan } from "@/lib/plan";
 
-export default function DownloadButtons({ planId }: { planId: string }) {
+const MAX_MY_MAPS_KML_BYTES = 5_000_000;
+
+export default function DownloadButtons({
+  planId,
+  plan,
+  placeName,
+}: {
+  planId: string;
+  plan: Plan;
+  placeName: string;
+}) {
   const [selected, setSelected] = useState<"xlsx" | "pdf" | null>(null);
   const [open, setOpen] = useState(false);
   const [email, setEmail] = useState("");
@@ -12,6 +24,35 @@ export default function DownloadButtons({ planId }: { planId: string }) {
   const [sending, setSending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [mapExportError, setMapExportError] = useState<string | null>(null);
+
+  function downloadMyMapsKml() {
+    setMapExportError(null);
+    const kml = buildMyMapsKml(plan, placeName);
+    if (!kml) {
+      setMapExportError("There are no ready routes to include in a map.");
+      return;
+    }
+
+    const blob = new Blob([kml], {
+      type: "application/vnd.google-earth.kml+xml;charset=utf-8",
+    });
+    if (blob.size > MAX_MY_MAPS_KML_BYTES) {
+      setMapExportError(
+        "This KML exceeds Google My Maps' 5 MB import limit. Try a shorter trip.",
+      );
+      return;
+    }
+
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = myMapsKmlFilename(placeName);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
 
   function openEmail() {
     setFormat(selected ?? "xlsx");
@@ -60,10 +101,25 @@ export default function DownloadButtons({ planId }: { planId: string }) {
         >
           Download PDF
         </a>
+        {hasMyMapsRoutes(plan) ? (
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={downloadMyMapsKml}
+          >
+            Download KML for My Maps
+          </button>
+        ) : null}
         <button type="button" className="btn btn-ghost" onClick={openEmail}>
           Send to my email
         </button>
       </div>
+
+      {mapExportError ? (
+        <p className="form-error" role="alert">
+          {mapExportError}
+        </p>
+      ) : null}
 
       {open ? (
         <form className="email-send" onSubmit={(event) => void submit(event)}>

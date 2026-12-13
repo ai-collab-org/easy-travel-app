@@ -25,10 +25,22 @@ class PlaceRequest(ApiModel):
     timezone: str | None = None
 
 
+class RouteLocation(ApiModel):
+    name: str = Field(min_length=1, max_length=160)
+    address: str = Field(default="", max_length=320)
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+    is_airport: bool = False
+    osm_key: str | None = None
+    osm_value: str | None = None
+
+
 class CreatePlanRequest(ApiModel):
     place: PlaceRequest
     start: str
     end: str
+    start_location: RouteLocation
+    commute_mode: Literal["car", "fly_then_rent"] = "car"
     adults: int = Field(ge=1, le=9)
     children_ages: list[int] = Field(default_factory=list)
     rooms: int = Field(ge=1, le=5)
@@ -77,6 +89,12 @@ class CreatePlanRequest(ApiModel):
             raise ValueError("The minimum nightly budget cannot exceed the maximum.")
         return self
 
+    @model_validator(mode="after")
+    def arrival_airport_for_fly_then_rent(self):
+        if self.commute_mode == "fly_then_rent" and not self.start_location.is_airport:
+            raise ValueError("Choose an arrival airport for fly-then-rent.")
+        return self
+
 
 class HotelSearchRequest(ApiModel):
     place_id: str
@@ -97,6 +115,18 @@ class Weather(ApiModel):
     precip: float | None = None
 
 
+class ItineraryStop(ApiModel):
+    name: str = Field(min_length=1, max_length=160)
+    kind: Literal["restaurant", "attraction"]
+
+
+class RoutePoint(ApiModel):
+    name: str = Field(min_length=1, max_length=200)
+    kind: Literal["origin", "airport", "hotel", "restaurant", "attraction"]
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+
+
 class Day(ApiModel):
     date: str
     weather: Weather | None = None
@@ -104,11 +134,24 @@ class Day(ApiModel):
     travel_time: str
     cost: float = Field(gt=0)
     sightseeing: str
+    stops: list[ItineraryStop] = Field(default_factory=list)
+    commute_type: str | None = None
+    actual_travel_time: int | None = None
+    route_geometry: list | None = None
+    route_url: str | None = None
+    route_status: Literal["ready", "unavailable", "no_stops"] | None = None
+    route_duration_seconds: int | None = Field(default=None, ge=0)
+    route_distance_meters: float | None = Field(default=None, ge=0)
+    route_points: list[RoutePoint] = Field(default_factory=list)
+    unmatched_stops: list[str] = Field(default_factory=list)
+    route_message: str | None = None
 
 
 class Plan(ApiModel):
     summary: str
     days: list[Day]
+    commute_mode: str | None = None
+    total_distance: float | None = None
 
 
 class TaxLine(ApiModel):
@@ -123,6 +166,8 @@ class HotelOffer(ApiModel):
     hotel_id: str
     name: str
     address: str = ""
+    lat: float | None = Field(default=None, ge=-90, le=90)
+    lon: float | None = Field(default=None, ge=-180, le=180)
     stars: int | None = None
     rating: float | None = None
     photo_url: str | None = None

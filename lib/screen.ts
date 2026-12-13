@@ -1,10 +1,13 @@
 import type { HotelOffer, HotelSnapshot } from "./hotel.ts";
 import type { Plan } from "./plan.ts";
 import type { Currency } from "./money.ts";
+import type { RouteLocation } from "./input.ts";
 
 export type PlanPreferences = {
   interests?: string[];
   pace?: string;
+  commuteMode?: "car" | "fly_then_rent";
+  startLocation?: RouteLocation;
 };
 
 export type AgentTraceEntry = {

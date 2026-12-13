@@ -72,7 +72,9 @@ def test_email_request_validates_email_and_format():
         EmailExportRequest.model_validate({"email": "ame@example.com", "format": "docx"})
 
 
-def test_book_sandbox_uses_acc_credit_card():
+def test_book_sandbox_uses_acc_credit_card(monkeypatch):
+    monkeypatch.setattr(settings, "hotel_api_key", "sand_test")
+    monkeypatch.setattr(settings, "sandbox", True)
     body = valid_booking()
     holder = body["holder"]
     guests = body["guests"]
@@ -107,7 +109,9 @@ def test_book_sandbox_uses_acc_credit_card():
     asyncio.run(run())
 
 
-def test_book_rejects_missing_booking_id():
+def test_book_rejects_missing_booking_id(monkeypatch):
+    monkeypatch.setattr(settings, "hotel_api_key", "sand_test")
+    monkeypatch.setattr(settings, "sandbox", True)
     async def run():
         with respx.mock:
             respx.post(f"{settings.book_base_url}/rates/book").mock(
@@ -143,6 +147,7 @@ def test_payments_refuse_to_start_without_a_key(monkeypatch):
 
 
 def test_book_live_without_an_agency_card_is_refused(monkeypatch):
+    monkeypatch.setattr(settings, "hotel_api_key", "live_test")
     monkeypatch.setattr(settings, "sandbox", False)
 
     async def run():

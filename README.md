@@ -11,6 +11,8 @@ flowchart LR
   P --> S[(Supabase Postgres)]
   P --> H[Nuitee / LiteAPI]
   P --> W[Open-Meteo]
+  P --> G[Photon / OpenStreetMap]
+  P --> R[OSRM]
   P --> M[LLM provider]
 ```
 
@@ -32,7 +34,8 @@ flowchart LR
 | LLM API key | DeepSeek by default | Any OpenAI-compatible endpoint works |
 | LiteAPI / Nuitee key | — | Sandbox keys start with `sand_` |
 
-You also need outbound internet access for the LLM, hotel and weather calls.
+You also need outbound internet access for the LLM, hotel, weather, geocoding
+and route calls.
 Without provider keys the app starts, but plan generation and hotel search will
 fail with upstream errors.
 
@@ -50,6 +53,17 @@ uv venv .venv --python 3.12
 uv pip install -r requirements.txt --python .venv/bin/python
 cp .env.example .env        # then fill in the values, see below
 PYTHONPATH=. .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+PowerShell on Windows:
+
+```powershell
+Set-Location backend
+py -3.12 -m venv .venv
+Copy-Item .env.example .env
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+$env:PYTHONPATH = "."
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
 ### Terminal 2 — Next.js frontend (port 3001)
@@ -87,6 +101,8 @@ cp .env.example .env
 | `MODEL_BASE_URL` | No | `https://api.deepseek.com/v1` | OpenAI-compatible base URL |
 | `HOTEL_API_KEY` | Yes* | — | LiteAPI/Nuitee key; sandbox keys start with `sand_` |
 | `HOTEL_API_BASE_URL` | No | `https://api.liteapi.travel/v3.0` | Hotel supplier base URL |
+| `PHOTON_BASE_URL` | No | `https://photon.komoot.io` | Server-side OSM location autocomplete and venue geocoding; no key for the public pilot service |
+| `OSRM_BASE_URL` | No | `https://router.project-osrm.org` | Server-side road-trip optimization and estimates; no key for the public pilot service |
 | `INTERNAL_API_TOKEN` | Yes | — | Shared secret between Next.js and FastAPI. **Must match the frontend value.** |
 | `STRIPE_SECRET_KEY` | Yes* | `sk_test_…` | Stripe key used for Checkout sessions and captures (*needed for payment/booking) |
 | `APP_BASE_URL` | No | `http://localhost:3001` | Public app URL Stripe returns to after payment |
@@ -97,6 +113,14 @@ without them, but those features will return upstream errors.
 
 `backend/.env` is gitignored. Never commit it or paste its values into client-side
 code.
+
+The public Photon and OSRM defaults need no account or API key. They are
+best-effort community services and may throttle or be unavailable. To use
+compatible hosted or self-hosted services, set `PHOTON_BASE_URL` and
+`OSRM_BASE_URL` in `backend/.env` (base URLs only; the app adds the service
+paths). Restart FastAPI after changing them. Do not configure these in
+`.env.local` or expose provider credentials to the browser. The OSM directions
+link opens in the traveller's browser; Travio does not embed map tiles.
 
 ### 3.2 Install and run
 
@@ -161,6 +185,7 @@ Open <http://localhost:3001>. Next.js proxies browser requests:
 | --- | --- |
 | `/api/backend/health` | `GET {PYTHON_API_URL}/health` |
 | `/api/backend/places?q=Paris` | `GET {PYTHON_API_URL}/api/v1/places?q=Paris` |
+| `/api/backend/route-locations?q=Paris&airportOnly=true` | `GET {PYTHON_API_URL}/api/v1/route-locations` |
 | `/api/backend/plans` | `GET/POST {PYTHON_API_URL}/api/v1/plans` |
 | `/api/backend/hotels/search` | `POST {PYTHON_API_URL}/api/v1/hotels/search` |
 | `/api/backend/plans/{id}/checkout` | `POST {PYTHON_API_URL}/api/v1/plans/{id}/checkout` (Stripe session) |
@@ -190,12 +215,22 @@ curl -s "http://localhost:3001/api/backend/places?q=Paris"
 Then in the browser at <http://localhost:3001>:
 
 1. Search for a destination and fill in the trip form.
-2. Generate a plan. This exercises the LLM + Supabase.
-3. Search hotels. This exercises LiteAPI/Nuitee.
-4. Download the Excel and PDF exports.
+2. Select a starting location from autocomplete. In fly-then-rent mode, choose an arrival airport.
+3. Generate a plan. This exercises the LLM + Supabase.
+4. Search and select a hotel. The app resolves itinerary stops and saves provider-derived road routes.
+5. Open a ready daily route in OpenStreetMap or Google Maps. Long Google routes are split into consecutive links so every stop is preserved.
+6. Download the plan's KML. In Google My Maps, open or create a map, choose **Add layer → Import**, and upload the file. See [Google's My Maps import guide](https://support.google.com/mymaps/answer/3024836?hl=en).
 
-The last two steps need valid provider keys; a `502`/`429` there means the
-upstream provider rejected the request, not that local setup is wrong.
+Plan generation needs a configured model and Supabase; hotel search/verification
+needs a valid LiteAPI/Nuitee key. A `502`/`429` means an upstream provider
+rejected or throttled a request, not that the local app failed to start.
+Routes use OSRM estimates from OSM road data, not live traffic. Fly-then-rent
+routes start at the selected airport and exclude flight duration.
+Google Maps links open the ordered route without an API key; Google may
+recalculate its own route and timing. KML import into My Maps is manual and
+does not require Travio to access a Google account. See
+[Google Maps URLs](https://developers.google.com/maps/documentation/urls/get-started)
+for link behavior and limits.
 
 ---
 
@@ -252,6 +287,7 @@ IMPLEMENTATION-PLAN-WITH-PYTHON.md  Build plan
 | `PYTHON_API_URL is not set.` | Root `.env.local` missing the key | Add it and restart `npm run dev` |
 | Plan generation fails with an upstream error | Bad/expired `MODEL_API_KEY`, quota hit | Check the backend log and provider dashboard |
 | Hotel search fails or returns nothing | Missing/invalid `HOTEL_API_KEY` | Use a LiteAPI/Nuitee key; sandbox keys start with `sand_` |
+| Route locations or route estimates are unavailable | Photon/OSRM service error or throttling | Retry later, or configure a compatible `PHOTON_BASE_URL` / `OSRM_BASE_URL` in `backend/.env` |
 | Supabase read/write errors | `SUPABASE_URL` / `SUPABASE_KEY` wrong, or project paused | Verify the project is active and the key is valid |
 | `ModuleNotFoundError: app` | Started uvicorn without the project path | Prefix with `PYTHONPATH=.` from `backend/` |
 | Port already in use | Another process on 8000 or 3001 | Stop it, or use another port and update `PYTHON_API_URL` / the frontend URL accordingly |

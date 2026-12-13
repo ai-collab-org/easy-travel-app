@@ -127,7 +127,7 @@ async def call_model(req: CreatePlanRequest, weather: dict[str, Weather]) -> Pla
         for day in dates
     }
     prompt = f"""Plan a trip. Reply with JSON only, no prose around it, matching exactly:
-{{"summary":string,"days":[{{"date":"YYYY-MM-DD","weather":{{"tmax":number,"tmin":number,"code":number,"precip":number|null}}|null,"meals":string[],"travelTime":string,"cost":number,"sightseeing":string}}]}}
+{{"summary":string,"days":[{{"date":"YYYY-MM-DD","weather":{{"tmax":number,"tmin":number,"code":number,"precip":number|null}}|null,"meals":string[],"travelTime":string,"cost":number,"sightseeing":string,"stops":[{{"name":string,"kind":"restaurant"|"attraction"}}]}}]}}
 
 Rules, all mandatory:
 - Write in English.
@@ -135,6 +135,7 @@ Rules, all mandatory:
 - There is NO hotel field in the reply. Do not name a hotel or mention hotel prices, rates, availability or booking.
 - cost is ONE estimated number per person for that day, in {req.currency}, covering meals and local transport ONLY. It must exclude accommodation. Never write a price, rate, per-night figure, currency amount, quote or availability anywhere else. The only number allowed is cost.
 - meals: exactly 2 short suggestions, no prices. travelTime: one short string. sightseeing: 2 to 3 sentences of suggestions, not verified facts, no prices.
+- stops: up to 5 restaurant or attraction names fitting that day's sightseeing, tagged by kind. Do not invent addresses or coordinates; the map provider will verify each name.
 - Copy the weather value for each date exactly as given. If it is null, set it to null and do not describe the weather.
 - Do not invent precise facts about named venues, ticket prices, or opening times.
 - One destination only. Keep each day walkable and leave room to change it.
@@ -228,6 +229,9 @@ async def create_plan(req: CreatePlanRequest) -> dict:
     for day in plan.days:
         if day.date not in weather:
             day.weather = None
+
+    plan.commute_mode = req.commute_mode
+
     doc = {
         "place": resolved.name,
         "country": resolved.country,
@@ -242,7 +246,12 @@ async def create_plan(req: CreatePlanRequest) -> dict:
         "children_ages": req.children_ages,
         "rooms": req.rooms,
         "purpose": req.purpose,
-        "preferences": {"interests": req.interests, "pace": req.pace},
+        "preferences": {
+            "interests": req.interests,
+            "pace": req.pace,
+            "commuteMode": req.commute_mode,
+            "startLocation": req.start_location.model_dump(by_alias=True),
+        },
         "nationality": req.nationality,
         "currency": req.currency,
         "budget_min": req.budget_min,
