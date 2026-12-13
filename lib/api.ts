@@ -143,3 +143,67 @@ export async function streamAgentRun(
     }
   }
 }
+
+export async function apiBookHotel(
+  planId: string,
+  payload: unknown,
+): Promise<
+  | { ok: true; booking: import("./hotel.ts").Booking; emailSent: boolean }
+  | { ok: false; message: string }
+> {
+  try {
+    const res = await fetch(`/api/backend/plans/${planId}/bookings`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) return { ok: false, message: await readError(res) };
+    const json = (await res.json()) as {
+      booking?: import("./hotel.ts").Booking;
+      emailSent?: boolean;
+    };
+    if (!json.booking) return { ok: false, message: "The booking was not saved." };
+    return { ok: true, booking: json.booking, emailSent: Boolean(json.emailSent) };
+  } catch {
+    return { ok: false, message: "The booking service is not reachable." };
+  }
+}
+
+export async function apiFetchBooking(
+  planId: string,
+): Promise<
+  | { ok: true; booking: import("./hotel.ts").Booking | null }
+  | { ok: false; message: string }
+> {
+  try {
+    const res = await fetch(`/api/backend/plans/${planId}/bookings`, {
+      cache: "no-store",
+    });
+    if (!res.ok) return { ok: false, message: await readError(res) };
+    const json = (await res.json()) as {
+      booking?: import("./hotel.ts").Booking | null;
+    };
+    return { ok: true, booking: json.booking ?? null };
+  } catch {
+    return { ok: false, message: "The booking service is not reachable." };
+  }
+}
+
+export async function apiEmailPlan(
+  planId: string,
+  email: string,
+  format: "xlsx" | "pdf",
+): Promise<{ ok: true; email: string } | { ok: false; message: string }> {
+  try {
+    const res = await fetch(`/api/backend/plans/${planId}/email`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email, format }),
+    });
+    if (!res.ok) return { ok: false, message: await readError(res) };
+    const json = (await res.json()) as { email?: string };
+    return { ok: true, email: json.email ?? email };
+  } catch {
+    return { ok: false, message: "The email service is not reachable." };
+  }
+}

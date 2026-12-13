@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { apiSearchHotels, apiVerifyHotel } from "@/lib/api";
+import { apiFetchBooking, apiSearchHotels, apiVerifyHotel } from "@/lib/api";
 import { splitOccupancies } from "@/lib/input";
 import { formatMoney, isCurrency } from "@/lib/money";
 import {
@@ -10,12 +10,14 @@ import {
   inBudget,
   nearestOffers,
   recommendOffer,
+  type Booking,
   type BudgetRange,
   type HotelOffer,
   type HotelSnapshot,
 } from "@/lib/hotel";
 import type { PlanRow } from "@/lib/screen";
 import PhotoGallery from "@/components/PhotoGallery";
+import BookingDialog from "@/components/BookingDialog";
 
 const SANDBOX = process.env.NEXT_PUBLIC_HOTEL_SANDBOX !== "0";
 
@@ -75,6 +77,10 @@ export default function HotelSection({ row }: { row: PlanRow }) {
     hotelName: string;
   } | null>(null);
   const [showAll, setShowAll] = useState(false);
+  const [booking, setBooking] = useState<Booking | null>(null);
+  const [emailSent, setEmailSent] = useState(false);
+  const [bookingOpen, setBookingOpen] = useState(false);
+  const [bookingHotel, setBookingHotel] = useState<HotelSnapshot | null>(null);
 
   const split = splitOccupancies(row.adults, row.children_ages, row.rooms);
   const summary = split.ok ? split.summary.join(" · ") : split.message;
@@ -141,6 +147,16 @@ export default function HotelSection({ row }: { row: PlanRow }) {
   }, [row]);
 
   useEffect(() => {
+    let alive = true;
+    void apiFetchBooking(row.id).then((result) => {
+      if (alive && result.ok) setBooking(result.booking);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [row.id]);
+
+  useEffect(() => {
     setOpen(!row.hotel);
     setOffers(row.hotel_offers ?? []);
     setSearched(row.hotel_offers !== null);
@@ -183,6 +199,8 @@ export default function HotelSection({ row }: { row: PlanRow }) {
         setNote("Price verified with the hotel supplier.");
       }
       setOpen(false);
+      setBookingHotel(result.hotel);
+      setBookingOpen(true);
       router.refresh();
     } catch {
       setError("Could not verify that price. Search again.");
@@ -252,7 +270,26 @@ export default function HotelSection({ row }: { row: PlanRow }) {
                 : `Live price searched at ${timeOf(selected.searchedAt)}.`}
             </p>
             {SANDBOX ? (
-              <p className="hotel-sandbox">Sandbox rates — not bookable</p>
+              <p className="hotel-sandbox">Sandbox rates — test bookings only</p>
+            ) : null}
+            {booking ? (
+              <div className="hotel-booking">
+                <p className="hotel-booking-title">
+                  Booked · {booking.status}
+                  {booking.booking_id ? ` · ${booking.booking_id}` : ""}
+                </p>
+                <p className="hotel-fine">
+                  {booking.hotel_name ? `${booking.hotel_name} · ` : ""}
+                  {booking.checkin}
+                  {booking.checkout ? ` → ${booking.checkout}` : ""}
+                  {booking.price !== null && booking.currency
+                    ? ` · ${formatMoney(booking.price, isCurrency(booking.currency) ? booking.currency : "USD")}`
+                    : ""}
+                </p>
+                {emailSent ? (
+                  <p className="hotel-fine">Confirmation email sent to you.</p>
+                ) : null}
+              </div>
             ) : null}
             <div className="hotel-actions">
               <button
@@ -269,7 +306,18 @@ export default function HotelSection({ row }: { row: PlanRow }) {
               >
                 View photos
               </button>
-              {selected.verifiedAt ? (
+              {selected.verifiedAt && !booking ? (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => {
+                    setBookingHotel(selected);
+                    setBookingOpen(true);
+                  }}
+                >
+                  Book this hotel
+                </button>
+              ) : selected.verifiedAt ? (
                 <span className="hotel-badge">Verified</span>
               ) : (
                 <span className="hotel-badge hotel-badge-muted">
@@ -281,8 +329,8 @@ export default function HotelSection({ row }: { row: PlanRow }) {
         </article>
       ) : (
         <p className="hotels-sub">
-          Prices are live from Nuitee. Nothing is booked; verifying checks the
-          final price only.
+          Prices are live from Nuitee. Selecting a hotel verifies the final
+          price, then opens secure payment and booking.
         </p>
       )}
 
@@ -370,7 +418,7 @@ export default function HotelSection({ row }: { row: PlanRow }) {
                       Searched at {timeOf(offer.searchedAt)}
                     </p>
                     {SANDBOX ? (
-                      <p className="hotel-sandbox">Sandbox rates — not bookable</p>
+                      <p className="hotel-sandbox">Sandbox rates — test bookings only</p>
                     ) : null}
                     {row.recommended_hotel_id === offer.hotelId ? (
                       <p className="hotel-badge hotel-badge-value">
@@ -411,7 +459,7 @@ export default function HotelSection({ row }: { row: PlanRow }) {
                       >
                         {verifying === offer.offerId
                           ? "Verifying price…"
-                          : "Select & verify price"}
+                          : "Select & book"}
                       </button>
                     </div>
                   </div>
@@ -420,6 +468,27 @@ export default function HotelSection({ row }: { row: PlanRow }) {
             </ul>
           ) : null}
         </div>
+      ) : null}
+
+      {bookingOpen && (bookingHotel ?? selected) ? (
+        <BookingDialog
+          planId={row.id}
+          hotel={(bookingHotel ?? selected) as HotelSnapshot}
+          rooms={row.rooms}
+          checkin={row.start_date}
+          checkout={row.end_date}
+          sandbox={SANDBOX}
+          onClose={() => {
+            setBookingOpen(false);
+            setBookingHotel(null);
+          }}
+          onBooked={(saved, sent) => {
+            setBooking(saved);
+            setEmailSent(sent);
+            setBookingHotel(null);
+            router.refresh();
+          }}
+        />
       ) : null}
 
       {gallery ? (

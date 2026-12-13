@@ -102,7 +102,7 @@ export default async function Home({
               MET Norway
             </a>{" "}
             (CC BY 4.0). Daily costs are estimates for one person, excluding the
-            hotel. Hotel photos and prices come from Nuitee; nothing is booked.
+            hotel. Hotel photos and prices come from Nuitee; a booking is created only after you pay and add traveller details.
           </p>
           <p>Travio</p>
         </div>

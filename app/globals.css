@@ -1996,3 +1996,135 @@ select.input {
   border-top: 1px solid var(--line);
   padding-top: 6px;
 }
+
+/* Booking dialog (Q44) */
+.booking-dialog {
+  width: min(640px, calc(100vw - 24px));
+  max-height: 92vh;
+  border: 0;
+  border-radius: var(--radius);
+  padding: 0;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+  overflow: auto;
+}
+
+.booking-dialog::backdrop {
+  background: rgba(11, 18, 32, 0.72);
+}
+
+.booking-sheet {
+  padding: clamp(16px, 2.6vw, 26px);
+}
+
+.booking-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.booking-title {
+  font-family: var(--font-display), serif;
+  font-size: clamp(1.2rem, 1.6vw + 0.8rem, 1.7rem);
+  line-height: 1.15;
+  margin-top: 3px;
+}
+
+.booking-sub {
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+
+.booking-price {
+  display: block;
+  margin: 10px 0 18px;
+  font-weight: 800;
+  font-size: 1.35rem;
+}
+
+.booking-price span {
+  display: block;
+  font-weight: 500;
+  font-size: 0.8rem;
+  color: var(--muted);
+  letter-spacing: 0.04em;
+}
+
+.booking-step-title {
+  font-size: 0.78rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 0 0 12px;
+}
+
+.booking-hint {
+  margin-top: 12px;
+  font-size: 0.84rem;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.booking-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+  margin-top: 18px;
+  flex-wrap: wrap;
+}
+
+.hotel-booking {
+  margin-top: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--brand-tint);
+}
+
+.hotel-booking-title {
+  font-weight: 800;
+  margin-bottom: 4px;
+}
+
+/* Send download by email (Q45) */
+.plan-downloads-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: flex-end;
+}
+
+.email-send {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 10px 12px;
+  padding: 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  width: min(420px, 100%);
+}
+
+.email-send .email-send-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 8px;
+}
+
+.email-send .form-notice,
+.email-send .form-error {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+@media (max-width: 560px) {
+  .email-send {
+    grid-template-columns: 1fr;
+  }
+  .plan-downloads-wrap {
+    align-items: stretch;
+  }
+}

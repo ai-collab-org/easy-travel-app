@@ -190,3 +190,17 @@ Not done -> 30–50 run harness, injection suite, rate limits, partial/cancel au
 5 Dec 2026 — prebook error mapping -> availability/prebook/sold-out errors now 409 with "This hotel rate is no longer available. Search again..."; backend restarted.
 
 5 Dec 2026 — fix timeline -> plan_ready/partial marks running steps done, error marks failed; Playwright run showed Research started/resolve/weather/hotels all DONE after plan ready; build clean.
+
+6 Dec 2026 — live weather null -> added MET Norway fallback to backend/app/weather.py; live Render test New York 8–12 Dec -> 5 days weather, day1 7.9/2.2°C; commit 441316a; Vercel production Ready; test plan deleted.
+
+7 Dec 2026 — local Gemini switch -> backend/.env MODEL_ID=gemini-3.5-flash-lite, base Gemini OpenAI; no code change; real agent run passed (3 tools, 3 days, weather, 10 hotels, downloads); test plans deleted.
+
+7 Dec 2026 — Gemini 3.8 reverted -> 3.8 returned 503 UNAVAILABLE/high demand; MODEL_ID restored to gemini-3.5-flash-lite; backend restarted.
+
+10 Dec 2026 — payment scope reversal -> read PRD/TECH-STACK/IMPLEMENTATION-PLAN (booking/payment/guest PII were locked out by Q22/D28/C10/metric 15); verified Nuitee prebook with usePaymentSdk=true returns secretKey+transactionId on sandbox (test: Paris, 2 adults -> prebook 200, keys present); verified docs flow (payment SDK script, returnUrl tid/pid, book endpoint with CREDIT_CARD billingInfo, guest required fields); updated PRD (Rev 14, amendment, Q22/Q32/metric 15/metric 20/D28/A23/Q24), TECH-STACK (C10, §3.19 4b, §3.5 bookings table, §3.15 Stripe keys), IMPLEMENTATION-PLAN (Step 14 supersession, Phase D exit criteria, Phase H Steps 24-26); Stripe test keys still open.
+
+10 Dec 2026 — Stripe secret key -> stored redacted in backend/.env as STRIPE_SECRET_KEY; backend/.env.example updated with the var name; publishable key still open (NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY needed for the frontend payment step).
+
+12 Dec 2026 — email send of download -> stored redacted COMPOSIO_API_KEY in backend/.env (+.env.example); PRD (Rev 15, amendment, Q45 entry, Q29/Q32/§4 item 12/§5 row/metric 19, §8 supply row), TECH-STACK (§3 export boundary list item 8, §3.15 secrets), IMPLEMENTATION-PLAN (Phase H order, Step 27) updated.
+
+12 Dec 2026 — booking+payment+email implementation -> created bookings table (Supabase migration); backend: nuitee.book (ACC_CREDIT_CARD sandbox / CREDIT_CARD billingInfo live), repo booking methods, Composio emailer (presigned upload + GMAIL_SEND_EMAIL), endpoints POST/GET /plans/{id}/bookings and POST /plans/{id}/email; frontend: BookingDialog, HotelSection booking flow + confirmation panel, DownloadButtons "Send to my email", booking helpers + tests, copy fixes. -> sandbox probe: prebook 200, book CREDIT_CARD 400 4003, book ACC_CREDIT_CARD 200 bookingId hjy7KRyp4 CONFIRMED; e2e API: verify 200 (prebookId), book 201 bookingId O2hdSdNoI CONFIRMED emailSent true, GET booking persisted, email PDF 200 ok; Playwright: "Book this hotel" -> card -> details -> "Pay & book" -> "Booked · CONFIRMED · H7DvNfD_Q", email UI "Sent to ...", plan1 panel "O2hdSdNoI", 375 no horizontal overflow; tests 52 frontend + 12 backend pass; build passes.

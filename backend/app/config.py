@@ -18,6 +18,10 @@ class Settings:
     model_base_url = env("MODEL_BASE_URL", "https://api.deepseek.com/v1").rstrip("/")
     hotel_api_key = env("HOTEL_API_KEY")
     hotel_base_url = env("HOTEL_API_BASE_URL", "https://api.liteapi.travel/v3.0").rstrip("/")
+    book_base_url = env("BOOK_API_BASE_URL", "https://book.liteapi.travel/v3.0").rstrip("/")
+    composio_api_key = env("COMPOSIO_API_KEY")
+    composio_connected_account_id = env("COMPOSIO_CONNECTED_ACCOUNT_ID")
+    composio_user_id = env("COMPOSIO_USER_ID")
     internal_token = env("INTERNAL_API_TOKEN")
     cors_origins = [o.strip() for o in env("CORS_ORIGINS").split(",") if o.strip()]
     sandbox = hotel_api_key.startswith("sand_")

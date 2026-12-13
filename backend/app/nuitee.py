@@ -313,3 +313,82 @@ async def prebook(offer_id: str, expected_currency: str) -> dict:
         "priceDifferencePercent": result.get("priceDifferencePercent"),
         "verifiedAt": datetime.now(timezone.utc).isoformat(),
     }
+
+
+async def book(
+    prebook_id: str,
+    holder: dict,
+    guests: list[dict],
+    card: dict,
+) -> dict:
+    """Complete a booking. Sandbox uses ACC_CREDIT_CARD (the sandbox key rejects
+    CREDIT_CARD); live uses CREDIT_CARD with the billingInfo from the card form."""
+    if not settings.hotel_api_key:
+        raise HTTPException(500, "Hotel API key is not configured.")
+    if settings.sandbox:
+        payment = {"method": "ACC_CREDIT_CARD"}
+        method = "ACC_CREDIT_CARD"
+    else:
+        payment = {
+            "method": "CREDIT_CARD",
+            "billingInfo": {
+                "creditCardNumber": card.get("number", ""),
+                "creditCardIdentifier": card.get("cvc", ""),
+                "creditCardExpirationMonth": card.get("expiryMonth", ""),
+                "creditCardExpirationYear": card.get("expiryYear", ""),
+                "holderName": f"{holder.get('firstName', '')} {holder.get('lastName', '')}".strip(),
+            },
+        }
+        method = "CREDIT_CARD"
+    try:
+        async with httpx.AsyncClient(timeout=60) as client:
+            res = await client.post(
+                f"{settings.book_base_url}/rates/book",
+                headers={
+                    "X-API-Key": settings.hotel_api_key,
+                    "accept": "application/json",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "prebookId": prebook_id,
+                    "holder": holder,
+                    "guests": guests,
+                    "payment": payment,
+                },
+            )
+    except httpx.TimeoutException:
+        raise HTTPException(504, "The hotel booking service timed out.")
+    except Exception:
+        raise HTTPException(502, "The hotel booking service did not respond.")
+    if res.status_code >= 400:
+        try:
+            error = res.json().get("error") or {}
+        except Exception:
+            error = {}
+        description = error.get("description") or error.get("message") or ""
+        text = f"{error.get('code') or ''} {description}".lower()
+        if "sold out" in text or "availability" in text or "no longer" in text or "prebook" in text:
+            raise HTTPException(
+                409,
+                "This rate is no longer available. Verify the hotel again before booking.",
+            )
+        if "payment method" in text or "4003" in text:
+            raise HTTPException(
+                502,
+                "The hotel sandbox does not allow this card payment method. Nothing was charged.",
+            )
+        raise HTTPException(502, description or f"The hotel booking service returned {res.status_code}.")
+    data = res.json().get("data") or {}
+    booking_id = data.get("bookingId")
+    if not booking_id:
+        raise HTTPException(502, "The hotel did not confirm the booking.")
+    return {
+        "bookingId": booking_id,
+        "status": data.get("status") or "CONFIRMED",
+        "checkin": data.get("checkin"),
+        "checkout": data.get("checkout"),
+        "currency": (data.get("currency") or "").upper() or None,
+        "price": data.get("price"),
+        "hotel": data.get("hotel") or {},
+        "method": method,
+    }

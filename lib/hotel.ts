@@ -337,3 +337,17 @@ export function nearestOffers(
     })
     .slice(0, limit);
 }
+
+export type Booking = {
+  id: string;
+  plan_id?: string;
+  prebook_id?: string;
+  booking_id: string | null;
+  status: string;
+  hotel_name: string | null;
+  checkin: string | null;
+  checkout: string | null;
+  currency: string | null;
+  price: number | null;
+  created_at?: string;
+};

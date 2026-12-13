@@ -1,0 +1,16 @@
+import { chromium } from "playwright-core";
+const b=await chromium.launch({channel:"chrome"});
+const p=await b.newPage({viewport:{width:1280,height:900}});
+await p.goto("http://localhost:3001",{waitUntil:"networkidle"});
+await p.fill("#place","Paris");
+await p.waitForSelector(".combo-option",{timeout:20000});
+await p.locator(".combo-option").first().click();
+await p.fill("#start","2027-07-10");
+await p.fill("#end","2027-07-11");
+await p.click('button[type="submit"]');
+await p.waitForSelector(".form-notice",{timeout:240000});
+await p.waitForTimeout(600);
+const steps=await p.locator(".agent-step").evaluateAll(els=>els.map(e=>({text:e.innerText,cls:e.className})));
+const href=await p.locator('a[href*="exports/xlsx"]').first().getAttribute("href").catch(()=>null);
+console.log(JSON.stringify({steps,href}));
+await b.close();

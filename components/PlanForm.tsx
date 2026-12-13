@@ -585,7 +585,7 @@ export default function PlanForm() {
           </div>
         </div>
         <p className="hint budget-hint">
-          Optional. Prices are live from Nuitee; nothing is booked.
+          Optional. Prices are live from Nuitee; booking happens only after you pay.
         </p>
       </section>
 

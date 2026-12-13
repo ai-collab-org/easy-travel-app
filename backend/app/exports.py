@@ -80,7 +80,7 @@ def build_xlsx(row: dict) -> bytes:
     ws.merge_cells("A11:G11")
     ws["A11"] = (
         f"Daily figures are estimates per person per day in {currency}, meals and local transport only, "
-        "excluding the hotel. Hotel prices are live supplier prices, not bookings. Nothing is booked."
+        "excluding the hotel. Hotel prices are live supplier prices. A booking exists only after payment and traveller details."
     )
     ws["A11"].font = Font(size=10, italic=True, color="5C6675")
     heads = ["Day", "Date", "Meals", "Travel time", f"Est. daily spend, {currency} per person (excl. hotel)", "Weather", "Sightseeing"]
@@ -108,8 +108,8 @@ def build_xlsx(row: dict) -> bytes:
         "Hotel photos are supplier photos and are not included in this file.",
         "Sightseeing and meals are generated suggestions, not verified information.",
         "Weather is live only for the forecast window. Days outside it say: Weather information is not available for these dates.",
-        "Nothing is booked, reserved, or paid for. No offer IDs or booking links are included.",
-        "Sandbox rates — not bookable." if settings.sandbox else "",
+        "A booking exists only if you paid and completed the traveller details. No offer IDs or hotel links are included.",
+        "Sandbox rates — test bookings only." if settings.sandbox else "",
         "Weather data by Open-Meteo / MET Norway (CC BY 4.0). Hotel data and photos by Nuitee.",
     ]
     for i, line in enumerate((line for line in lines if line != ""), 1):
@@ -150,8 +150,8 @@ def build_pdf(row: dict) -> bytes:
     def draw_footer():
         pdf.setFont("Helvetica", 7)
         pdf.setFillColor(MUTED)
-        pdf.drawString(margin, margin + 22, "Daily costs are estimates, excluding the hotel. Hotel prices are live supplier prices, not bookings.")
-        pdf.drawString(margin, margin + 13, "Travio · Nothing is booked. Weather by Open-Meteo / MET Norway (CC BY 4.0). Hotel photos: Nuitee." + (" Sandbox rates — not bookable." if settings.sandbox else ""))
+        pdf.drawString(margin, margin + 22, "Daily costs are estimates, excluding the hotel. Hotel prices are live supplier prices; a booking needs payment and traveller details.")
+        pdf.drawString(margin, margin + 13, "Travio · Booking happens only after payment. Weather by Open-Meteo / MET Norway (CC BY 4.0). Hotel photos: Nuitee." + (" Sandbox rates — test bookings only." if settings.sandbox else ""))
 
     def new_page():
         nonlocal y
@@ -228,7 +228,7 @@ def build_pdf(row: dict) -> bytes:
             y -= 30
         text(f"Room: {hotel.get('roomName', '')}", 9, MUTED)
         if settings.sandbox:
-            text("Sandbox rates — not bookable", 9, DANGER, True)
+            text("Sandbox rates — test bookings only", 9, DANGER, True)
     else:
         text("No hotel selected yet. Search live hotels in the app.", 10, MUTED)
     y -= 12

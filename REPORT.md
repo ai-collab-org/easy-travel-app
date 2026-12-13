@@ -423,3 +423,46 @@ Changed `backend/app/nuitee.py`: if the supplier error mentions prebook/availabi
 The UI appended a `run_started` step with status `running` and only updated tool steps on `tool_result`; no event marked the top-level research step complete.
 
 Fixed in `growAgentStep`: on `plan_ready`/`partial_plan`, every running step becomes **DONE**; on `error`, every running step becomes **Failed**. Verified with a real agent run — all four timeline rows ended `DONE` after the plan was ready.
+
+## 6 Dec 2026 — live weather returned null: MET Norway fallback
+
+The live Render agent did call `get_weather`, but every near-term plan stored `null` weather. Open-Meteo was returning no usable data from the Render environment; the tool still reported “weather for N days” because it counted the requested dates, not actual values. The provider status was not logged, so the exact cause is **UNVERIFIED** — likely an IP/provider rate limit or blocked request from Render.
+
+Added a no-key fallback to **MET Norway** in `backend/app/weather.py`:
+- Open-Meteo remains primary.
+- If it returns an empty result, MET Norway’s compact forecast is aggregated to daily min/max and weather code in the place timezone.
+- The UI and exports now credit Open-Meteo / MET Norway.
+
+Verified on the live Render API: New York, 8–12 Dec 2026 → agent tools all `ok`, **5 days of actual weather** (`7.9 / 2.2 °C` on day 1), not null. Commit `441316a`; Render main and Vercel production redeployed; the test plan was deleted.
+
+## 7 Dec 2026 — local app switched to Gemini
+
+Updated only the ignored `backend/.env`:
+
+- `MODEL_ID=gemini-3.5-flash-lite`
+- `MODEL_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai`
+- Gemini API key set locally.
+
+No application code change was needed. Verified locally through the agent loop: `resolve_place` → `get_weather` → `search_hotels`, 3-day plan, live weather, 10 hotels, gallery, Prebook, and both downloads. The temporary plans were deleted. Production Render remains on its previous model until its env is changed and redeployed.
+
+## 8 Dec 2026 — booking and payment via our own gateway (scope reversal, docs updated)
+
+Inspection: read PRD/TECH-STACK/IMPLEMENTATION-PLAN; located the verify-only prebook path (backend/app/nuitee.py:292 `usePaymentSdk: False`, backend/app/main.py:119 select_hotel, components/HotelSection.tsx:159/406 button "Select & verify price", lib/nuitee.ts:278).
+Vendor contract (docs.liteapi.travel + sandbox test): prebook with `usePaymentSdk: true` on the sandbox returned `transactionId` and `secretKey` alongside the normal prebook fields; the own-gateway path instead uses the book endpoint `POST https://book.liteapi.travel/v3.0/rates/book` (X-API-Key, body `{prebookId, holder, guests, payment}` with `payment: {method: "CREDIT_CARD", billingInfo: {…}}}`); holder requires firstName, lastName, email, phone; each guest entry requires occupancyNumber, firstName, lastName, email. Card wiring choice: CREDIT_CARD billingInfo. Guest details: the traveller's own details, used for the holder and for every room's guest entry.
+Scope decision (member confirmed): supersede PRD Q22/D28/C10/metric 15/Q32/Phase D exit criteria; own gateway (Stripe) not the Nuitee SDK; sandbox key (test card 4242… any CVV, future expiry); immediate flow (prebook → pay → booking form → book); storage: new `bookings` table; bookingId/confirmation code allowed in exports; confirmation by email service. Stripe test-mode keys: the secret key was supplied (redacted; stored in backend/.env as STRIPE_SECRET_KEY); the publishable key is still open (needed for the frontend payment step).
+Docs updated: PRD.md (Rev 14, new amendment, Q22/Q32/metric 15/metric 20/D38/A23/Q24 records), TECH-STACK.md (C10 row, §3.19 4b, §3.5 bookings table, §3.15 STRIPE keys), IMPLEMENTATION-PLAN.md (Step 14 supersession, Phase D exit criteria, new Phase H Steps 24–26).
+
+## 12 Dec 2026 — send the chosen download to the user's email (Q45)
+
+The member supplied the Composio Gmail connector API key (redacted; stored in `backend/.env` as `COMPOSIO_API_KEY`; `backend/.env.example` updated). Design: after a download finishes, the plan screen offers "Send to my email"; the backend asks for the email (format check), then sends the same file bytes to that address via the Composio Gmail connector; the emailed copy carries the same content as the downloaded file (Q32 still applies). Docs updated: PRD.md (Rev 15, new amendment, Q45 entry, Q29/Q32/§4 item 12/§5 row/metric 19, §8 supply row), TECH-STACK.md (export boundary item 8, §3.15 secrets), IMPLEMENTATION-PLAN.md (Phase H order, Step 27).
+
+## 12 Dec 2026 — booking, payment and email implemented (Q44, Q45)
+
+Status: DONE for the sandbox path; live card path UNVERIFIED.
+
+- DB: `bookings` table applied to Supabase project cohtagkdmrnkkrxgjhmk (RLS + anon select/insert/update, matching `plans`).
+- Backend: `nuitee.book()` (sandbox `ACC_CREDIT_CARD`; live `CREDIT_CARD` + `billingInfo`), booking repo methods, `emailer.py` (Composio v3: file upload request → presigned S3 PUT → `GMAIL_SEND_EMAIL` with `{name,mimetype,s3key}`), `POST/GET /api/v1/plans/{id}/bookings`, `POST /api/v1/plans/{id}/email`. Booking confirmation email is best-effort and cannot fail a confirmed booking.
+- Frontend: `components/BookingDialog.tsx` (payment step → traveller step → pay & book), auto-open after verify, confirmation panel, `Send to my email` form in `DownloadButtons`, `lib/booking.ts` validators + tests; stale "nothing is booked / not bookable" copy fixed in page, PlanForm, PlanView and both export builders.
+- Evidence: prebook 200; `CREDIT_CARD` on the sandbox key → HTTP 400 `4003 invalid payment method`; `ACC_CREDIT_CARD` → 200 `bookingId hjy7KRyp4 CONFIRMED`; API e2e → verify 200, book 201 `O2hdSdNoI CONFIRMED`, confirmation email sent, GET persisted, email PDF 200; Playwright UI → booking dialog booked `H7DvNfD_Q`, email form sent, plan 1 panel shows `O2hdSdNoI`, 375px no horizontal overflow; `npm test` 52 pass, backend pytest 12 pass, `npm run build` pass.
+- Open: live Nuitee key must enable `CREDIT_CARD` (UNVERIFIED); the Stripe SDK is not used by the chosen `billingInfo` wiring (secret key stored but unused; publishable key not needed for this path).
+- Local servers: frontend http://localhost:3000 (running), backend http://127.0.0.1:8000 (running).

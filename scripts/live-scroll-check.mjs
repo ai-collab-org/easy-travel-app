@@ -1,0 +1,15 @@
+import { chromium } from "playwright-core";
+const b=await chromium.launch({channel:"chrome"});
+const p=await b.newPage({viewport:{width:1280,height:900}});
+await p.goto("https://travio-app-steel.vercel.app/?plan=82b4ab3e-1a63-40cf-821b-8312a136e4fa",{waitUntil:"networkidle"});
+await p.fill("#place","Paris");
+await p.waitForSelector(".combo-option",{timeout:30000});
+await p.locator(".combo-option").first().click();
+await p.fill("#start","2027-08-10");
+await p.fill("#end","2027-08-12");
+await p.click('button[type="submit"]');
+await p.waitForSelector(".form-notice",{timeout:240000});
+await p.waitForTimeout(1200);
+const out=await p.evaluate(()=>({scrollY:window.scrollY, planTop:document.querySelector('[data-plan-id]')?.getBoundingClientRect().top, url:location.href}));
+console.log(JSON.stringify(out));
+await b.close();

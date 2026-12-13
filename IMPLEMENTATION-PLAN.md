@@ -185,13 +185,13 @@ This document answers one question: **in what order, and what is demonstrable at
 
 ### Step 14 — Selection, Prebook, and persistence (~60 min)
 
-**Build:** select a card; the `verifyHotel` server action with the `offerId`; show "Price verified at HH:MM" and the final price; if `priceDifferencePercent` is non-zero, show the old and new price and a plain sentence; if prebook fails, return the card to "not verified" with "Search again". Save the party, preferences, nationality and the chosen hotel snapshot on the plan (additive Supabase migration listed in the stack §3.5); the plan list and refresh show the same selection.
+**Build:** select a card; the `verifyHotel` server action with the `offerId`; show "Price verified at HH:MM" and the final price; if `priceDifferencePercent` is non-zero, show the old and new price and a plain sentence; if prebook fails, return the card to "not verified" with "Search again". Save the party, preferences, nationality and the chosen hotel snapshot on the plan (additive Supabase migration listed in the stack §3.5); the plan list and refresh show the same selection. *(Superseded 10 Dec 2026 by Q44: after the prebook, the booking flow starts immediately — pay with the own gateway, then the booking form, then the hotel API's `/rates/book`.)*
 
 **See:** on the phone, choose a hotel, verify; the price and the verified time stay after a refresh. Force a price-change response (mock) and see both prices, not a silent swap.
 
 **Verify:** migration applied and existing 13 rows read fine; 10 prebook runs with the sandbox, each returning a price or a handled failure; a Playwright run for the change note and for prebook failure; `select` on `plans` shows no guest name/email/phone/document columns.
 
-**Retires:** "the price was verified", which is the only hotel claim stronger than "live search".
+**Retires:** "the price was verified", which is the only hotel claim stronger than "live search". (Superseded 10 Dec by Q44: selection now also starts the booking flow.)
 
 ### Step 15 — Plan v2 and the spreadsheet (~60 min)
 
@@ -220,7 +220,7 @@ This document answers one question: **in what order, and what is demonstrable at
 - [ ] A hotel failure leaves the plan readable and labelled.
 - [ ] Selection + Prebook shows a verified price and time; a price change is shown, never hidden.
 - [ ] The saved plan still shows the selected hotel after refresh.
-- [ ] No booking, payment or guest PII exists in the UI or the schema.
+- [ ] Until 10 Dec 2026: no booking, payment or guest PII exists in the UI or the schema. *(Superseded 10 Dec by Q44: booking and guest PII are in scope for the booking form and the bookings table.)*
 - [ ] The model never names or prices a hotel; the daily figure is labelled excluding hotel.
 - [ ] `npm test`, `npm run build`, the deployed URL and the secret scan all pass with pasted output.
 
@@ -342,6 +342,42 @@ This document answers one question: **in what order, and what is demonstrable at
 
 ---
 
+## Phase H — booking and payment via our own gateway (added 10 Dec 2026)
+
+**Order:** lock the booking data model first, then the prebook-continues step, then the payment step, then the booking form, then the book call, then the audits, then the email-send step for the chosen download (Q45). Each step's "See" line is the phone gate.
+
+### Step 24 — bookings table and schema (additive)
+
+**Build:** add a `bookings` table (prebookId, bookingId, status, checkin, checkout, currency, price, createdAt, updatedAt, the traveller's guest details: firstName, lastName, email and phone for the holder; firstName, lastName and email for each room's guest entry; occupancyNumber per room). Guest details are collected only in the booking form. Booking ID and confirmation code may appear in the Excel/PDF (Q32 amended).
+
+**See:** existing plan rows read unchanged.
+
+**Verify:** migration applied; existing plans read fine; the schema rejects missing holder/guest fields.
+
+### Step 25 — Booking flow after prebook (UI + endpoints)
+
+**Build:** after the selected offer is prebooked (verify + hold), the UI continues immediately: a payment step using the own gateway (Stripe; sandbox = test card `4242…`, any CVV, future expiry), then a booking form (holder + one guest entry per room, the same traveller details), then a backend proxy of the hotel API's `POST /rates/book` (base `https://book.liteapi.travel/v3.0`, `X-API-Key` header, body `{prebookId, holder, guests, payment: {method: "CREDIT_CARD", billingInfo: {…}}}`) with validation of prebookId, holder, guests and payment. Store the booking in the `bookings` table. Cancellation or an incomplete booking form saves nothing. Stripe test-mode keys: the secret key is supplied (redacted, `backend/.env` as `STRIPE_SECRET_KEY`); the publishable key is still open (public by design, `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY`). Implementation note 12 Dec 2026: the sandbox key rejects `CREDIT_CARD` (4003); sandbox bookings use `ACC_CREDIT_CARD` (verified CONFIRMED). Live `CREDIT_CARD` + `billingInfo` is UNVERIFIED.
+
+**See:** on the phone, choose a hotel, verify, pay with the test card, fill the booking form, see the booking confirmation (bookingId, dates, price) and a confirmation email.
+
+**Verify:** Playwright for pay-cancel (0 bookings), missing guest field (0 bookings), and a full sandbox booking (1 booking); unit tests on the guest/payment validation; secret scan clean.
+
+### Step 26 — Booking audits and docs (additive)
+
+**Build:** update PRD (Q44), TECH-STACK (§3.19 4b, §3.5 bookings table, §3.15 Stripe keys) and this plan; update the hotel section sandbox note; record Stripe keys as an open supply.
+
+### Step 27 — Send the chosen download to the user's email (~40 min)
+
+**Build:** after a download finishes, the plan screen offers "Send to my email"; the backend asks for the email (simple format check), then sends the same file bytes to that address via the Composio Gmail connector (API key `COMPOSIO_API_KEY` in `backend/.env`). The emailed copy carries the same content as the downloaded file (Q32 still applies). A failed send shows a specific error and changes nothing.
+
+**See:** on the phone, download, choose "Send to my email", enter an email, see the sent file confirmation.
+
+**Verify:** unit tests on the email format check and the Composio call (mock); Playwright for missing/invalid email (0 sends) and a full run (1 send); secret scan clean.
+
+**Retires:** nothing.
+
+---
+
 ## Decisions most expensive to reverse, and where they happen
 
 | Decision | Step | Why it is there, and what it would cost to undo later |
@@ -378,7 +414,7 @@ Drop in this order, and say in `REPORT.md` what was dropped:
 10. **Step 18's PDF cover styling** — keep the A4 layout, content, labels, photo/placeholder and footer; drop decorative colour blocks and cover art.
 11. **Step 19's extra hotel fields in Excel** — keep name, address, total and verified time; drop stars/rating if time is short.
 
-**Never drop, whatever the clock says:** the schema validation, the label check, the weather-gap sentence, the mandatory-field validations, the generic message on generation failure, the spend cap, and the attribution; **plus the sandbox "not bookable" note, the occupancy summary matching the request, the search-time stamp on every hotel price, and the rule that only Prebook is shown as verified; and for Phase E: the photo host check, the 12/4 caps, the popup's Esc/focus/alt behaviour, both download formats producing openable labelled files, the single-photo rule, the labelled PDF placeholder, and the no-IDs/no-links rule.** Those are the product's honesty; everything else is arrangement.
+**Never drop, whatever the clock says:** the schema validation, the label check, the weather-gap sentence, the mandatory-field validations, the generic message on generation failure, the spend cap, and the attribution; **plus the sandbox "test bookings only" note, the occupancy summary matching the request, the search-time stamp on every hotel price, and the rule that only Prebook is shown as verified; and for Phase E: the photo host check, the 12/4 caps, the popup's Esc/focus/alt behaviour, both download formats producing openable labelled files, the single-photo rule, the labelled PDF placeholder, and the no-IDs/no-links rule, and the send-to-email option (Q45).** Those are the product's honesty; everything else is arrangement.
 
 ---
 

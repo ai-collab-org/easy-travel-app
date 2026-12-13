@@ -110,7 +110,7 @@ const SANDBOX =
   (process.env.HOTEL_API_KEY ?? "").trim().startsWith("sand_");
 
 function sandboxLine(): string {
-  return SANDBOX ? "Sandbox rates — not bookable." : "";
+  return SANDBOX ? "Sandbox rates — test bookings only." : "";
 }
 
 function preferenceText(row: PlanRow): string {
@@ -174,7 +174,7 @@ export async function buildWorkbook(row: PlanRow): Promise<Uint8Array> {
   sheet.getCell("A11").value =
     `Daily figures are estimates per person per day in ${row.currency}, meals and local transport only, excluding the hotel. Hotel prices are live supplier prices in ${
       row.hotel?.currency ?? row.currency
-    }, not bookings. Nothing is booked.`;
+    }. A booking exists only after payment and traveller details.`;
   sheet.getCell("A11").font = {
     size: 10,
     italic: true,
@@ -252,7 +252,7 @@ export async function buildWorkbook(row: PlanRow): Promise<Uint8Array> {
     "Weather is live only for the forecast window. Days outside it say: " +
       WEATHER_MISSING +
       ".",
-    "Nothing is booked, reserved, or paid for. No offer IDs or booking links are included.",
+    "A booking exists only if you paid and completed the traveller details. No offer IDs or hotel links are included.",
     sandboxLine(),
     "Weather data by Open-Meteo (CC BY 4.0). Hotel data and photos by Nuitee.",
     `Generated ${new Date(row.created_at).toISOString().slice(0, 10)}. Source: AI generation.`,
@@ -558,12 +558,12 @@ export async function buildPdf(row: PlanRow): Promise<Uint8Array> {
       color: rgb(0.85, 0.84, 0.8),
     });
     p.drawText(
-      "Daily costs are estimates, excluding the hotel. Hotel prices are live supplier prices, not bookings.",
+      "Daily costs are estimates, excluding the hotel. Hotel prices are live supplier prices; a booking needs payment and traveller details.",
       { x: PAGE.margin, y: PAGE.margin + 22, size: 7, font: regular, color: MUTED },
     );
     p.drawText(
       clean(
-        `Nothing is booked. Weather by Open-Meteo (CC BY 4.0). Hotel photos: Nuitee.${
+        `Booking happens only after payment. Weather by Open-Meteo (CC BY 4.0). Hotel photos: Nuitee.${
           sandboxLine() ? ` ${sandboxLine()}` : ""
         }`,
       ),

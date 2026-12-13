@@ -212,12 +212,13 @@ export default function PlanView({ row }: { row: PlanRow }) {
         <p>
           <strong>Estimate, not a quote.</strong> Each daily figure is for one
           person, meals and local transport only, excluding the hotel. The hotel
-          price is a live supplier price, not a booking.
+          price is a live supplier price; a booking is created only after payment
+          and your traveller details are complete.
         </p>
         <p>
-          <strong>Nothing is booked.</strong> Weather is live only inside the
-          forecast window; later days are marked unavailable. Verify a hotel
-          price before relying on it.
+          <strong>Booking happens only after you pay.</strong> Weather is live
+          only inside the forecast window; later days are marked unavailable.
+          Verify a hotel price before relying on it.
         </p>
       </div>
       </div>

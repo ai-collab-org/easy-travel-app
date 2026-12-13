@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.alias_generators import to_camel
@@ -160,3 +161,116 @@ class HotelPhotos(ApiModel):
     hotel_id: str
     hotel_photos: list[Photo]
     rooms: dict[str, RoomPhotos]
+
+
+EMAIL_RE = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
+
+
+class Holder(ApiModel):
+    first_name: str = Field(min_length=1, max_length=60)
+    last_name: str = Field(min_length=1, max_length=60)
+    email: str
+    phone: str = Field(min_length=6, max_length=20)
+
+    @field_validator("first_name", "last_name", "phone")
+    @classmethod
+    def stripped(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("This field is required.")
+        return value
+
+    @field_validator("email")
+    @classmethod
+    def email(cls, value: str) -> str:
+        value = value.strip()
+        if not re.match(EMAIL_RE, value):
+            raise ValueError("Enter a valid email address.")
+        return value
+
+
+class Guest(ApiModel):
+    occupancy_number: int = Field(ge=1, le=5)
+    first_name: str = Field(min_length=1, max_length=60)
+    last_name: str = Field(min_length=1, max_length=60)
+    email: str
+
+    @field_validator("email")
+    @classmethod
+    def email(cls, value: str) -> str:
+        value = value.strip()
+        if not re.match(EMAIL_RE, value):
+            raise ValueError("Enter a valid email address.")
+        return value
+
+
+class CardDetails(ApiModel):
+    number: str
+    cvc: str
+    expiry_month: str
+    expiry_year: str
+
+    @field_validator("number")
+    @classmethod
+    def number(cls, value: str) -> str:
+        value = "".join(ch for ch in value if ch.isdigit())
+        if not 13 <= len(value) <= 19:
+            raise ValueError("Enter a valid card number.")
+        return value
+
+    @field_validator("cvc")
+    @classmethod
+    def cvc(cls, value: str) -> str:
+        value = value.strip()
+        if not value.isdigit() or not 3 <= len(value) <= 4:
+            raise ValueError("Enter the 3 or 4 digit security code.")
+        return value
+
+    @field_validator("expiry_month")
+    @classmethod
+    def month(cls, value: str) -> str:
+        value = value.strip().zfill(2)
+        if not value.isdigit() or not 1 <= int(value) <= 12:
+            raise ValueError("Enter a valid expiry month.")
+        return value
+
+    @field_validator("expiry_year")
+    @classmethod
+    def year(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) == 2:
+            value = "20" + value
+        if not value.isdigit() or len(value) != 4:
+            raise ValueError("Enter a valid expiry year.")
+        return value
+
+
+class CreateBookingRequest(ApiModel):
+    holder: Holder
+    guests: list[Guest]
+    card: CardDetails
+
+    @field_validator("guests")
+    @classmethod
+    def guests_list(cls, value: list[Guest]) -> list[Guest]:
+        if not value:
+            raise ValueError("At least one guest is required.")
+        if len(value) > 5:
+            raise ValueError("Up to 5 rooms can be booked.")
+        numbers = [guest.occupancy_number for guest in value]
+        if len(set(numbers)) != len(numbers):
+            raise ValueError("Each room needs its own guest entry.")
+        return value
+
+
+class EmailExportRequest(ApiModel):
+    email: str
+    format: Literal["xlsx", "pdf"]
+
+    @field_validator("email")
+    @classmethod
+    def email(cls, value: str) -> str:
+        value = value.strip()
+        if not re.match(EMAIL_RE, value):
+            raise ValueError("Enter a valid email address.")
+        return value
