@@ -28,6 +28,7 @@ async function forward(
   const headers: Record<string, string> = {
     "X-Internal-Token": token,
     "X-Request-ID": crypto.randomUUID(),
+    "X-App-Origin": incoming.origin,
   };
   const contentType = request.headers.get("content-type");
   if (contentType) headers["content-type"] = contentType;

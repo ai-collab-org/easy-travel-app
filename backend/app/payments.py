@@ -48,7 +48,11 @@ def public_base_url(request) -> str:
     is_local = configured.startswith(("http://localhost", "http://127.0.0.1"))
     if configured and not is_local:
         return configured
-    origin = request.headers.get("origin") or ""
+    origin = (
+        request.headers.get("x-app-origin")
+        or request.headers.get("origin")
+        or ""
+    )
     if not origin:
         referer = request.headers.get("referer") or ""
         parts = urlsplit(referer)

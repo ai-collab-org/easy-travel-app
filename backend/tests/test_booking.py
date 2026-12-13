@@ -168,6 +168,15 @@ def test_public_base_url_comes_from_the_browser_origin(monkeypatch):
     assert payments.public_base_url(req) == "https://travio-app-steel.vercel.app"
 
 
+def test_public_base_url_prefers_the_bff_origin_header(monkeypatch):
+    monkeypatch.setattr(payments.settings, "app_base_url", "http://localhost:3001")
+    req = _Req({
+        "x-app-origin": "https://travio-app-steel.vercel.app",
+        "origin": "https://evil.example",
+    })
+    assert payments.public_base_url(req) == "https://travio-app-steel.vercel.app"
+
+
 def test_public_base_url_refuses_foreign_origins(monkeypatch):
     monkeypatch.setattr(payments.settings, "app_base_url", "")
     with pytest.raises(HTTPException):
