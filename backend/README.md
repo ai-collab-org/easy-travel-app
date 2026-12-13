@@ -18,3 +18,16 @@ Docs: `http://127.0.0.1:8000/docs` (API routes require `X-Internal-Token`).
 The frontend calls this service through the Next BFF at `/api/backend/*`.
 Set `PYTHON_API_URL` and `INTERNAL_API_TOKEN` in the root `.env.local`; keep the
 model, Nuitee and Supabase keys here only.
+
+Route location autocomplete and driving estimates use Photon and OSRM from
+OpenStreetMap. The public pilot defaults are:
+
+```env
+PHOTON_BASE_URL=https://photon.komoot.io
+OSRM_BASE_URL=https://router.project-osrm.org
+```
+
+They require no API keys. For a compatible hosted or self-hosted instance, set
+the corresponding base URL in `backend/.env` and restart FastAPI. Public
+services are best-effort and may throttle; route durations are not live traffic
+or flight-time estimates.

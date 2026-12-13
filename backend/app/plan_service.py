@@ -10,7 +10,6 @@ from .config import settings
 from .geo import geocode_place, search_places
 from .models import CreatePlanRequest, Day, Plan, Weather
 from .weather import fetch_weather
-from .services.routing import routing_service
 
 
 def add_month(day: date) -> date:
@@ -128,7 +127,7 @@ async def call_model(req: CreatePlanRequest, weather: dict[str, Weather]) -> Pla
         for day in dates
     }
     prompt = f"""Plan a trip. Reply with JSON only, no prose around it, matching exactly:
-{{"summary":string,"days":[{{"date":"YYYY-MM-DD","weather":{{"tmax":number,"tmin":number,"code":number,"precip":number|null}}|null,"meals":string[],"travelTime":string,"cost":number,"sightseeing":string}}]}}
+{{"summary":string,"days":[{{"date":"YYYY-MM-DD","weather":{{"tmax":number,"tmin":number,"code":number,"precip":number|null}}|null,"meals":string[],"travelTime":string,"cost":number,"sightseeing":string,"stops":[{{"name":string,"kind":"restaurant"|"attraction"}}]}}]}}
 
 Rules, all mandatory:
 - Write in English.
@@ -136,6 +135,7 @@ Rules, all mandatory:
 - There is NO hotel field in the reply. Do not name a hotel or mention hotel prices, rates, availability or booking.
 - cost is ONE estimated number per person for that day, in {req.currency}, covering meals and local transport ONLY. It must exclude accommodation. Never write a price, rate, per-night figure, currency amount, quote or availability anywhere else. The only number allowed is cost.
 - meals: exactly 2 short suggestions, no prices. travelTime: one short string. sightseeing: 2 to 3 sentences of suggestions, not verified facts, no prices.
+- stops: up to 5 restaurant or attraction names fitting that day's sightseeing, tagged by kind. Do not invent addresses or coordinates; the map provider will verify each name.
 - Copy the weather value for each date exactly as given. If it is null, set it to null and do not describe the weather.
 - Do not invent precise facts about named venues, ticket prices, or opening times.
 - One destination only. Keep each day walkable and leave room to change it.
@@ -230,54 +230,12 @@ async def create_plan(req: CreatePlanRequest) -> dict:
         if day.date not in weather:
             day.weather = None
 
-    start_coords = (resolved.lat or 0, resolved.lon or 0)
-    if req.start_location:
-        start_geo = await geocode_place(req.start_location, "")
-        if not start_geo:
-            raise HTTPException(400, "Could not locate the starting location.")
-        start_coords = (start_geo["lat"], start_geo["lon"])
-
-    destination_coords = (resolved.lat or 0, resolved.lon or 0)
-    commute_mode = req.commute_mode
-    current_origin = start_coords
-    total_dist = 0
-
-    for index, day in enumerate(plan.days):
-        route_buffer = 10800 if commute_mode == "fly_then_rent" and index == 0 else 0
-        route = await routing_service.calculate_daily_route(
-            [current_origin, destination_coords],
-            mode=commute_mode,
-        )
-        day.actual_travel_time = (route["duration"] + route_buffer) // 60
-        day.route_geometry = route["geometries"]
-        day.commute_type = commute_mode
-        day.route_url = (
-            "https://www.google.com/maps/dir/?api=1"
-            f"&origin={current_origin[0]},{current_origin[1]}"
-            f"&destination={destination_coords[0]},{destination_coords[1]}"
-            "&travelmode=driving"
-        )
-        total_dist += route["distance"]
-        current_origin = destination_coords
-
-        if day.actual_travel_time > 480:
-            day.sightseeing = f"[Warning: Long travel day] {day.sightseeing}"
-
-    plan.commute_mode = commute_mode
-    plan.total_distance = total_dist
-
-    # Validation Loop: Check for daily driving limits (e.g., 8 hours = 480 mins)
-    for day in plan.days:
-        if day.actual_travel_time and day.actual_travel_time > 480:
-             # In a full implementation, we would trigger a regeneration or warn the user
-             day.sightseeing = f"[Warning: Long travel day] {day.sightseeing}"
+    plan.commute_mode = req.commute_mode
 
     doc = {
         "place": resolved.name,
         "country": resolved.country,
         "place_id": resolved.place_id or None,
-        "start_location": req.start_location,
-        "commute_mode": req.commute_mode,
         "lat": resolved.lat,
         "lon": resolved.lon,
         "timezone": resolved.timezone,
@@ -288,7 +246,12 @@ async def create_plan(req: CreatePlanRequest) -> dict:
         "children_ages": req.children_ages,
         "rooms": req.rooms,
         "purpose": req.purpose,
-        "preferences": {"interests": req.interests, "pace": req.pace},
+        "preferences": {
+            "interests": req.interests,
+            "pace": req.pace,
+            "commuteMode": req.commute_mode,
+            "startLocation": req.start_location.model_dump(by_alias=True),
+        },
         "nationality": req.nationality,
         "currency": req.currency,
         "budget_min": req.budget_min,

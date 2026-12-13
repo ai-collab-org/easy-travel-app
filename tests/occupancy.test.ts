@@ -6,6 +6,14 @@ import {
   CreatePlanInputSchema,
 } from "../lib/input.ts";
 
+const startLocation = {
+  name: "Lisbon",
+  address: "Lisbon, Portugal",
+  lat: 38.7223,
+  lon: -9.1393,
+  isAirport: false,
+};
+
 test("splits adults evenly and assigns every child an age", () => {
   const result = splitOccupancies(4, [8, 12], 2);
   assert.equal(result.ok, true);
@@ -51,11 +59,12 @@ test("nights are inclusive of the end date", () => {
   assert.equal(nightsFor("2026-12-01", "2026-12-01"), 1);
 });
 
-test("input accepts the v2 shape without coordinates", () => {
+test("input accepts a selected route origin without destination coordinates", () => {
   const parsed = CreatePlanInputSchema.safeParse({
     place: { placeId: "ChIJ_x", name: "Lisbon" },
     start: "2027-01-10",
     end: "2027-01-12",
+    startLocation,
     adults: 2,
     childrenAges: [8],
     rooms: 1,
@@ -73,6 +82,7 @@ test("input refuses an unknown interest and a bad nationality", () => {
     place: { placeId: "x", name: "Lisbon" },
     start: "2027-01-10",
     end: "2027-01-12",
+    startLocation,
     adults: 2,
     childrenAges: [],
     rooms: 1,
@@ -98,6 +108,7 @@ test("budget range accepts blank, min-only, max-only and a valid pair", () => {
     place: { placeId: "x", name: "Lisbon" },
     start: "2027-01-10",
     end: "2027-01-12",
+    startLocation,
     adults: 2,
     childrenAges: [],
     rooms: 1,
@@ -131,6 +142,7 @@ test("budget range refuses min above max and a zero maximum", () => {
     place: { placeId: "x", name: "Lisbon" },
     start: "2027-01-10",
     end: "2027-01-12",
+    startLocation,
     adults: 2,
     childrenAges: [],
     rooms: 1,
@@ -155,5 +167,44 @@ test("budget range refuses min above max and a zero maximum", () => {
   assert.equal(
     CreatePlanInputSchema.safeParse({ ...base, budgetMin: -1 }).success,
     false,
+  );
+});
+
+test("route origin must be selected and fly-then-rent requires an airport", () => {
+  const base = {
+    place: { placeId: "x", name: "Lisbon" },
+    start: "2027-01-10",
+    end: "2027-01-12",
+    startLocation,
+    adults: 2,
+    childrenAges: [],
+    rooms: 1,
+    purpose: "leisure",
+    interests: [],
+    pace: "balanced",
+    nationality: "IN",
+    currency: "USD",
+  };
+  assert.equal(
+    CreatePlanInputSchema.safeParse({
+      ...base,
+      startLocation: "Lisbon",
+    }).success,
+    false,
+  );
+  assert.equal(
+    CreatePlanInputSchema.safeParse({
+      ...base,
+      commuteMode: "fly_then_rent",
+    }).success,
+    false,
+  );
+  assert.equal(
+    CreatePlanInputSchema.safeParse({
+      ...base,
+      commuteMode: "fly_then_rent",
+      startLocation: { ...startLocation, isAirport: true },
+    }).success,
+    true,
   );
 });

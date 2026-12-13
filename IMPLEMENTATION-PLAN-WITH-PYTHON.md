@@ -1,11 +1,15 @@
 # IMPLEMENTATION-PLAN-WITH-PYTHON — Travio
 
-**Status:** DRAFT · Written 3 December 2026 · Updated 5 December 2026 · Sources: `PRD.md` (Rev 13) and `TECH-STACK-WITH-PYTHON.md` (updated for the agent loop).
-**Scope:** split the current Next.js app into a Next.js/TypeScript frontend and a Python REST backend, then replace its fixed research pipeline with the bounded LLM tool loop. Steps 1–10 are built and live on Render + Vercel. **Phase H is implemented locally; Step 16 hardening/audit remains.**
+**Status:** DRAFT · Written 3 December 2026 · Updated 13 December 2026 · Sources: `PRD.md` (Rev 16) and `TECH-STACK-WITH-PYTHON.md` (updated for itinerary routing).
+**Scope:** split the current Next.js app into a Next.js/TypeScript frontend and a Python REST backend, then replace its fixed research pipeline with the bounded LLM tool loop and add itinerary routes and Google Maps/My Maps interoperability. Steps 1–10 are built and live on Render + Vercel. **Phase H is implemented locally; Step 16 hardening/audit remains. Phase I Step 17 is implemented locally (full live route flow still unverified); Step 18 is added by Q48.**
 
 This plan keeps the working app live while the split is built beside it. The current Next.js routes and server actions stay in place until the Python flow passes the cutover checks; rollback is the previous Vercel deployment, not a data migration.
 
 > **Amendment, 5 Dec 2026 — Phase H, agentic research loop.** The member asked for the LLM to decide the research tool calls. FastAPI will execute a fixed tool registry (`resolve_place`, `get_weather`, `search_hotels`) under strict argument validation, a 6-round/8-call/2-hotel-search/180-second cap, and a partial-plan fallback. The UI gets an SSE activity timeline, cancel/retry, hotel results from the agent, a validated AI recommendation, and a UI-only trace. Prebook stays manual. Decisions: PRD Q40–Q43. Phase H is **NOT STARTED**; verify the model with the Step 11 harness before any UI work.
+
+> **Amendment, 13 Dec 2026 — Phase I, itinerary routes and maps.** After the hotel-selection lifecycle is in place, add selected-origin autocomplete (airport-only when flying then renting), structured model stop names, Photon geocoding, OSRM road-trip optimization, and OSM directions links. No invented route times or flight segments; provider failures and unmatched stops are explicit. Decisions: PRD Q47. Step 17 is implemented locally; its complete live route flow remains unverified.
+
+> **Amendment, 13 Dec 2026 — Phase I Step 18, Google Maps and My Maps.** Keep OSM routes and add mobile-safe, ordered Google Maps directions links plus a KML export for manual My Maps import. No Google account integration or Maps API key. Decisions: PRD Q48.
 
 > **Decision, 3 Dec 2026:** the pilot has **no user authentication**. Plans stay anonymous and the API is protected only by a service token between Next and Python, per-IP rate limits, and provider spend caps. That is a deliberate pilot trade-off; it is not a claim that the API is secure.
 
@@ -23,7 +27,7 @@ This plan keeps the working app live while the split is built beside it. The cur
 2. **BFF vs direct.** Use the Next BFF. The browser never gets the Python URL, the model key, the Nuitee key or the Supabase service key.
 3. **Service token.** Generate a random `INTERNAL_API_TOKEN`; Next sends it to Python. This is service-to-service auth, not user login.
 4. **Credentials.**
-   - Python: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `MODEL_API_KEY`, `MODEL_ID`, `MODEL_BASE_URL`, `HOTEL_API_KEY`, `HOTEL_API_BASE_URL`, `INTERNAL_API_TOKEN`.
+   - Python: `SUPABASE_URL`, `SUPABASE_KEY`, `MODEL_API_KEY`, `MODEL_ID`, `MODEL_BASE_URL`, `HOTEL_API_KEY`, `HOTEL_API_BASE_URL`, `INTERNAL_API_TOKEN`; optional route-service base URLs default to public Photon/OSRM endpoints and need no keys.
    - Next: `PYTHON_API_URL`, `INTERNAL_API_TOKEN`.
    - The current `.env.local` values are the source for the model and Nuitee keys; never commit them.
 5. **Work on a branch** (`feat/python-backend`). Do not merge until Step 9 passes. The current `main` deployment remains live.
@@ -251,6 +255,43 @@ This plan keeps the working app live while the split is built beside it. The cur
 - [ ] The trace is UI-only and contains no IDs/PII.
 - [ ] Injection, invalid-argument and tool-failure tests pass.
 - [ ] The deterministic fallback still works.
+
+---
+
+## Phase I — itinerary routes and maps (added 13 Dec 2026)
+
+**Order in one line:** Step 17 defines the location and route contracts and implements provider-backed lookup/routing; Step 18 builds Google Maps directions links and a KML export from those persisted routes, then verifies route states and phone/desktop UX.
+
+### Step 17 — Autocomplete, itinerary stops and optimized routes (~180 min)
+
+**Build:** Add validated `RouteLocation`, typed day stop and route-result contracts. Implement a cached Photon adapter and `GET /api/v1/route-locations`; require a selected result for route origins and filter to OSM airport/aerodrome features when the user selects fly-then-rent. Store selected origin and mode in plan preferences. Ask the itinerary generator for structured attraction/restaurant names, then resolve them near the destination; use only supplier hotel coordinates and provider-resolved points. Replace the fabricated 30-minute/15-km fallback with OSRM Trip requests. Keep day-one start/end fixed to the chosen origin/airport and hotel, later days hotel-to-hotel; persist route status, distance, duration, geometry, ordered points, omissions and OSM directions URL. Hotel-selection success must remain successful if route generation fails. Update the form/result UI, `.env.example`, setup guides, and reports. No flight/traffic/buffer estimates.
+
+**See:** starting-place autocomplete requires an explicit selection; fly-then-rent offers airport-only suggestions; selecting a hotel reveals per-day OSM route estimates and links with ordered matched itinerary points and any omitted-stop notice.
+
+**Verify:** focused backend tests for Photon normalization/airport filtering, OSRM trip ordering and request shape, missing provider data, hotel selection surviving route failure and no synthetic fallback; frontend tests for selection-required validation, mode-specific airport suggestions and route display/unavailable states. Run backend/frontend suites, typecheck and production build. Check map links open and correctly encode ordered coordinates. Verify 375 px/1440 px rendering; check public-provider usage/configuration and confirm no API key is exposed to the browser. Record route duration as an estimate and never as live traffic.
+
+**Retires:** free-text/unvalidated route origins, the fabricated route fallback and itinerary results that provide no usable map route.
+
+### Step 18 — Google Maps links and My Maps KML export (~60 min; depends on Step 17)
+
+**Build:** Add alternative Google Maps directions URLs from each ready route's ordered provider points. Use at most three intermediate waypoints per URL for mobile-browser compatibility; split longer routes into consecutive, labelled legs that preserve every point. Keep the existing OSM link and OSRM time/distance labels. Add a plan-level KML download with one folder per ready day, provider-backed stop placemarks and an OSRM LineString only when geometry is present. Explain that KML is imported manually in My Maps; do not request Google login or create/share maps automatically. Retain `routeGeometry` in the frontend schema.
+
+**See:** a ready day shows OSM and Google Maps links; a long day shows sequential Google Maps legs; downloading KML yields a valid `.kml` with all ready route points and lines, organized by day, that My Maps can import. Unavailable days are absent.
+
+**Verify:** focused tests for waypoint encoding/order/segmentation, KML XML escaping, coordinate order, geometry and unavailable-day omission; frontend browser check at 375 px and 1440 px; download and inspect the KML shape. No API key or new environment variable is introduced. Record a live My Maps import as UNVERIFIED unless actually performed.
+
+**Retires:** OSM-only route viewing and manual re-entry of itinerary points into a custom map.
+
+**Phase I exit criteria — tick each:**
+- [ ] An origin must be selected from autocomplete; fly-then-rent requires a selected airport.
+- [ ] Day stops are structured names, resolved through Photon; model coordinates are rejected/ignored.
+- [ ] Routes use OSRM provider output only; no fabricated durations or flight times.
+- [ ] Day-one origin/hotel and later hotel loops are explicit; unmatched stops and provider failures are visible.
+- [ ] Selecting a hotel persists its selection even if route calculation fails.
+- [ ] Result links expose ordered route points, a distance/duration estimate and an OpenStreetMap directions link.
+- [ ] Google Maps links preserve every ready route point in sequential mobile-safe legs; KML contains route-ready points/geometry by day for manual My Maps import.
+- [ ] Backend and frontend tests, typecheck, build and 375/1440 px checks pass.
+- [ ] Setup docs describe default endpoints and backend-only overrides; no secret is required for public pilot endpoints.
 
 ---
 

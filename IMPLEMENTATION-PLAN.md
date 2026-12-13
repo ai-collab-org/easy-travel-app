@@ -2,6 +2,8 @@
 
 **Status:** DRAFT · Written 26 Nov 2026 · Updated 1 Dec 2026 · Sources: `PRD.md` (Rev 11) and `TECH-STACK.md` (v5).
 
+> **Current implementation plan:** the app uses the split Next.js + FastAPI architecture. Continue in [`IMPLEMENTATION-PLAN-WITH-PYTHON.md`](./IMPLEMENTATION-PLAN-WITH-PYTHON.md), which includes the itinerary-routing phase; this document preserves earlier implementation history.
+
 This document answers one question: **in what order, and what is demonstrable at each step?** Every step ends in something you can open on your phone. A step that only ends in a migrated schema or a passing unit test is not a step here — it is half of one.
 
 > **Amendment, 1 Dec 2026 — Phase D, real-time hotels.** The member asked for live Nuitee prices and availability, plus travellers (adults, children with ages), rooms, work/leisure purpose, checkbox preferences and nationality, with no free text. The original Steps 1–10 are **already built**; Phase D adds the new work in dependency order and ends in the same kind of phone-visible state. Decisions: PRD Q16–Q26. Design: `TECH-STACK.md` §3.19. Sandbox credentials are in `.env.local`; the key was exercised on 1 Dec (four endpoints, all 200).

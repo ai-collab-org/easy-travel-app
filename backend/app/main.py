@@ -1,18 +1,21 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from fastapi import FastAPI, Header, HTTPException, Request
+import math
+from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+from pydantic import ValidationError
 from .config import settings
-from .models import CheckoutCompleteRequest, CheckoutRequest, CreatePlanRequest, EmailExportRequest, HotelOffer, HotelSearchRequest, HotelSnapshot
+from .models import CheckoutCompleteRequest, CheckoutRequest, CreatePlanRequest, EmailExportRequest, HotelOffer, HotelSearchRequest, HotelSnapshot, Plan, RouteLocation
 from .plan_service import suggest_places, split_occupancies
-from .nuitee import book, hotel_photos, prebook, search_offers
+from .nuitee import book, hotel_coordinates, hotel_photos, prebook, search_offers
 from .agent import run_agent, run_agent_stream
 from .repo import repo
 from .exports import build_pdf, build_xlsx, filename
 from .emailer import send_email, send_export_email
 from .payments import authorized_payment, cancel, capture, create_checkout, public_base_url
+from .services.routing import route_location_suggestions, route_plan
 
 app = FastAPI(title="Travio API", version="1.0.0")
 
@@ -60,6 +63,27 @@ async def places(q: str = ""):
     if len(query) < 2:
         return {"results": []}
     return {"results": await suggest_places(query)}
+
+
+@app.get("/api/v1/route-locations")
+async def route_locations(
+    q: str = "",
+    airport_only: bool = Query(False, alias="airportOnly"),
+    destination: str = "",
+    near_lat: float | None = Query(None, ge=-90, le=90, alias="nearLat"),
+    near_lon: float | None = Query(None, ge=-180, le=180, alias="nearLon"),
+):
+    if (near_lat is None) != (near_lon is None):
+        raise HTTPException(400, "Provide both nearLat and nearLon.")
+    near = (near_lat, near_lon) if near_lat is not None and near_lon is not None else None
+    return {
+        "results": await route_location_suggestions(
+            q,
+            airport_only=airport_only,
+            near=near,
+            destination=destination,
+        )
+    }
 
 
 @app.get("/api/v1/plans")
@@ -128,8 +152,35 @@ async def select_hotel(plan_id: str, offer: HotelOffer):
     result = await prebook(offer.offer_id, row.get("currency") or "USD")
     nights = max(1, int(offer.nights))
     snapshot = offer.model_dump(by_alias=True)
+
+    saved_offers = row.get("hotel_offers") or []
+    saved_offer = next(
+        (
+            HotelOffer.model_validate(item)
+            for item in saved_offers
+            if isinstance(item, dict) and item.get("offerId") == offer.offer_id
+        ),
+        None,
+    )
+    trusted_name = saved_offer.name if saved_offer else None
+    trusted_lat = saved_offer.lat if saved_offer else None
+    trusted_lon = saved_offer.lon if saved_offer else None
+    if trusted_lat is None or trusted_lon is None:
+        try:
+            supplier_name, supplier_lat, supplier_lon = await hotel_coordinates(
+                offer.hotel_id
+            )
+            trusted_name = supplier_name or trusted_name
+            trusted_lat = supplier_lat
+            trusted_lon = supplier_lon
+        except HTTPException:
+            trusted_lat = trusted_lon = None
+
     snapshot.update(
         {
+            "name": trusted_name or offer.name,
+            "lat": trusted_lat,
+            "lon": trusted_lon,
             "searchTotal": offer.total,
             "total": result["total"],
             "perNight": round(result["total"] / nights, 2),
@@ -141,7 +192,61 @@ async def select_hotel(plan_id: str, offer: HotelOffer):
         }
     )
     await repo.update_hotel(plan_id, snapshot)
-    return {"hotel": HotelSnapshot.model_validate(snapshot).model_dump(by_alias=True)}
+    preferences = row.get("preferences") or {}
+    plan = Plan.model_validate(row.get("plan") or {})
+    start_location = preferences.get("startLocation")
+    commute_mode = preferences.get("commuteMode")
+    try:
+        origin = RouteLocation.model_validate(start_location)
+    except (ValidationError, TypeError):
+        origin = None
+
+    if origin is None or commute_mode not in ("car", "fly_then_rent"):
+        for day in plan.days:
+            day.route_status = "unavailable"
+            day.route_message = "Starting location is missing. Create a new plan with a selected starting place."
+            day.route_points = []
+            day.route_url = None
+    elif commute_mode == "fly_then_rent" and not origin.is_airport:
+        for day in plan.days:
+            day.route_status = "unavailable"
+            day.route_message = "Choose an arrival airport to route a fly-then-rent trip."
+            day.route_points = []
+            day.route_url = None
+    else:
+        try:
+            destination = (float(row["lat"]), float(row["lon"]))
+        except (KeyError, TypeError, ValueError):
+            destination = None
+        if destination and (
+            not math.isfinite(destination[0])
+            or not math.isfinite(destination[1])
+            or not -90 <= destination[0] <= 90
+            or not -180 <= destination[1] <= 180
+        ):
+            destination = None
+        if destination is None:
+            for day in plan.days:
+                day.route_status = "unavailable"
+                day.route_message = "Destination coordinates are unavailable."
+                day.route_points = []
+                day.route_url = None
+        else:
+            await route_plan(
+                plan,
+                origin=origin,
+                commute_mode=commute_mode,
+                destination=destination,
+                destination_name=str(row.get("place") or ""),
+                destination_country=row.get("country"),
+                hotel=HotelOffer.model_validate(snapshot),
+            )
+
+    await repo.update_plan(plan_id, plan.model_dump(by_alias=True))
+    return {
+        "hotel": HotelSnapshot.model_validate(snapshot).model_dump(by_alias=True),
+        "plan": plan.model_dump(by_alias=True),
+    }
 
 
 def _booking_doc(plan_id, row, hotel, prebook_id, holder, guests, result):

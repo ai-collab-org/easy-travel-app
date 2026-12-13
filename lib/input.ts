@@ -21,11 +21,23 @@ export const PlaceInputSchema = z.object({
 
 export type PlaceInput = z.infer<typeof PlaceInputSchema>;
 
+export const RouteLocationSchema = z.object({
+  name: z.string().trim().min(1).max(160),
+  address: z.string().trim().max(320).default(""),
+  lat: z.number().finite().min(-90).max(90),
+  lon: z.number().finite().min(-180).max(180),
+  isAirport: z.boolean(),
+  osmKey: z.string().nullable().optional(),
+  osmValue: z.string().nullable().optional(),
+});
+
+export type RouteLocation = z.infer<typeof RouteLocationSchema>;
+
 export const CreatePlanInputSchema = z.object({
   place: PlaceInputSchema,
   start: z.string(),
   end: z.string(),
-  startLocation: z.string().trim().optional().default(""),
+  startLocation: RouteLocationSchema,
   commuteMode: z.enum(["car", "fly_then_rent"]).optional().default("car"),
   adults: z.number().int().min(1).max(9),
   childrenAges: z.array(z.number().int().min(0).max(17)).max(8),
@@ -37,13 +49,25 @@ export const CreatePlanInputSchema = z.object({
   currency: z.enum(CURRENCY_VALUES),
   budgetMin: z.number().min(0).optional().nullable(),
   budgetMax: z.number().positive().optional().nullable(),
-}).refine(
-  (value) =>
-    value.budgetMin == null ||
-    value.budgetMax == null ||
-    value.budgetMin <= value.budgetMax,
-  { message: "The minimum nightly budget cannot exceed the maximum." },
-);
+}).superRefine((value, context) => {
+  if (
+    value.budgetMin != null &&
+    value.budgetMax != null &&
+    value.budgetMin > value.budgetMax
+  ) {
+    context.addIssue({
+      code: "custom",
+      message: "The minimum nightly budget cannot exceed the maximum.",
+    });
+  }
+  if (value.commuteMode === "fly_then_rent" && !value.startLocation.isAirport) {
+    context.addIssue({
+      code: "custom",
+      path: ["startLocation"],
+      message: "Choose an arrival airport for fly-then-rent.",
+    });
+  }
+});
 
 export type CreatePlanInput = z.infer<typeof CreatePlanInputSchema>;
 

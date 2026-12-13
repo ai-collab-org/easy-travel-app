@@ -1,8 +1,12 @@
 # PRD — Travio
 
-**Status: DRAFT** · Owner: member · Written: 26 November 2026 · Rev 15, 12 December 2026 (booking and payment via our own gateway added — Q44 recorded; email sending via Composio added — Q45; Stripe test keys still open (publishable key open))
+**Status: DRAFT** · Owner: member · Written: 26 November 2026 · Rev 17, 13 December 2026 (Google Maps and My Maps export added — Q48)
 
 This document answers exactly one question: **what are we building, and for whom.** It does not answer how.
+
+> **Amendment, 13 Dec 2026 (itinerary routes and maps).** The member asked for an autocomplete starting location, car or fly-then-rent mode, ordered daily routes for the itinerary's hotel/restaurants/attractions, mapped stops and route links with map-derived drive times. Q47 adds structured itinerary stops and a best-effort OpenStreetMap stack: Photon for place lookup, OSRM for approximate stop-order optimization and driving time, and OpenStreetMap directions links. In car mode day one starts at the selected starting location; in fly-then-rent mode the traveller selects an arrival airport near the destination, which starts the local driving route. Later days start and end at the selected hotel. The flight itself and airport waiting time are not routed or timed. Routes are calculated after a hotel is selected; an unmatched venue is omitted with a visible note, never assigned invented coordinates. The shared public map services are best-effort, have no SLA, and carry attribution. Decisions recorded as **Q47**.
+
+> **Amendment, 13 Dec 2026 (Google Maps links and My Maps export).** The member asked to add Google Maps as an alternative route viewer and provide a Google My Maps-compatible export. Q48 keeps OSM as the route source and adds Google Maps directions URLs built from provider-ordered points; longer routes are split into consecutive mobile-safe legs without dropping stops. A plan-level KML download includes ready route lines and points by day for manual import into My Maps. Google Maps recalculates directions when opened; those times are not represented as Travio/OSRM estimates. Travio does not sign in to Google or create/share a My Maps account map automatically.
 
 > **Amendment, 13 Dec 2026 (Stripe is the payment gateway).** The member asked for Stripe to be the main payment gateway. The booking flow no longer takes card details in Travio's own form: the traveller confirms details, the backend creates a **Stripe Checkout Session** with **manual capture**, the traveller pays on Stripe's hosted page (test card `4242…` in test mode), and the backend verifies the authorization server-side before booking the hotel and capturing the payment. Capture happens only after the hotel returns CONFIRMED; if the hotel refuses, the authorization is cancelled and nothing is charged. Card data never reaches Travio's servers. Decision recorded as **Q46**; Q44's card-form wording is superseded.
 
@@ -28,7 +32,7 @@ This document answers exactly one question: **what are we building, and for whom
 
 **A note on wording.** Your idea is quoted verbatim in §1, including the product words inside it. Outside quotation marks this document names no technology. The product name is **Travio** (Q38).
 
-**Decided:** Q1 traveler · Q2 weather + live hotel rates/availability (amended 1 Dec) · Q3b type-ahead location; only location and dates mandatory · Q4 download + Supabase storage · Q5 day-by-day with meals, travel time, estimated non-hotel costs · Q6 one destination · Q7 weather gap → plan continues with a note; total generation failure → generic error, no plan · Q8b sightseeing as generated prose · Q9 current-to-future dates, ≤ 1 month, ≤ next 2 years · Q11 wording chosen by the assistant · Q12 product name **Travio** · Q13 regenerate only · Q15 currency (amended by Q34) · Q16 child ages · Q17 rooms auto-split · Q18 preference checkboxes · Q19 purpose affects plan and hotels · Q20 one live hotel per trip · Q21 real price display · Q22 prebook verify + immediate booking via our own gateway · Q23 nationality selector · Q24 sandbox for now · Q25 daily estimate excludes hotel · Q26 checkout day after end · Q27 on-demand hotel and room photos (12 + 4) · Q28 in-page photo popup · Q29 Excel or PDF, two buttons · Q30 A4 PDF with one hotel photo · Q31 text-only Excel with hotel details · Q32 no offer IDs or hotel links in downloads (bookingId/confirmation code may appear) · Q33 photo limits, lazy load and labelled failure · Q34 five-currency selector · Q35 neutral download buttons · Q36 daily spend in the plan currency · Q37 per-night budget range and best-value recommendation · Q38 Travio name and supplied logo · Q39 Travelocity-inspired layout without its features · Q40 LLM-driven bounded research loop · Q41 tool limits and partial plan · Q42 autonomous run with live trace, manual prebook · Q43 verified tool-calling model · Q44 booking and payment via our own gateway · Q45 send the chosen download to the user's email (Composio Gmail connector). *(Q8, Q15, Q15b and Q25's USD-only rule were superseded on 1 Dec / 2 Dec; Q12 was superseded on 3 Dec by Q38.)*
+**Decided:** Q1 traveler · Q2 weather + live hotel rates/availability (amended 1 Dec) · Q3b type-ahead location; only location and dates mandatory · Q4 download + Supabase storage · Q5 day-by-day with meals, travel time, estimated non-hotel costs · Q6 one destination · Q7 weather gap → plan continues with a note; total generation failure → generic error, no plan · Q8b sightseeing as generated prose · Q9 current-to-future dates, ≤ 1 month, ≤ next 2 years · Q11 wording chosen by the assistant · Q12 product name **Travio** · Q13 regenerate only · Q15 currency (amended by Q34) · Q16 child ages · Q17 rooms auto-split · Q18 preference checkboxes · Q19 purpose affects plan and hotels · Q20 one live hotel per trip · Q21 real price display · Q22 prebook verify + immediate booking via our own gateway · Q23 nationality selector · Q24 sandbox for now · Q25 daily estimate excludes hotel · Q26 checkout day after end · Q27 on-demand hotel and room photos (12 + 4) · Q28 in-page photo popup · Q29 Excel or PDF, two buttons · Q30 A4 PDF with one hotel photo · Q31 text-only Excel with hotel details · Q32 no offer IDs or hotel links in downloads (bookingId/confirmation code may appear) · Q33 photo limits, lazy load and labelled failure · Q34 five-currency selector · Q35 neutral download buttons · Q36 daily spend in the plan currency · Q37 per-night budget range and best-value recommendation · Q38 Travio name and supplied logo · Q39 Travelocity-inspired layout without its features · Q40 LLM-driven bounded research loop · Q41 tool limits and partial plan · Q42 autonomous run with live trace, manual prebook · Q43 verified tool-calling model · Q44 booking and payment via our own gateway · Q45 send the chosen download to the user's email (Composio Gmail connector) · **Q47 autocomplete route origin, selected arrival airport for fly-and-rent, optimized daily road routes through geocoded itinerary stops, and OpenStreetMap route links with provider durations**. *(Q8, Q15, Q15b and Q25's USD-only rule were superseded on 1 Dec / 2 Dec; Q12 was superseded on 3 Dec by Q38.)*
 Supply remains: a sample itinerary (which fixes the per-day volume, A19), the original Travio logo file in a usable resolution (A36), and the Stripe publishable key (the secret key is supplied). Every other question and flagged assumption is confirmed.
 
 ---
@@ -165,6 +169,8 @@ Field validation for the two mandatory inputs stays specific (A16). Consequence,
 
 **Q45 — SEND THE CHOSEN DOWNLOAD TO THE USER'S EMAIL.** After a download finishes, the plan screen also offers "Send to my email". The app asks for the email first (simple format check), and on confirmation the same file is sent to that address via the Composio Gmail connector. The emailed copy carries the same content as the downloaded file (Q32 still applies). A failed send shows a specific error and changes nothing.
 
+**Q47 — DAILY ROUTES AND MAPS → AUTOCOMPLETE ORIGIN, OPTIMIZED OSM ROAD ROUTES.** The starting point is selected from autocomplete; free-typed text is never geocoded silently. In **Car** mode, day one starts there. In **Fly, then rent a car** mode, the traveller selects an arrival airport near the destination from the same autocomplete; that airport is the first point on day one. Flight routes and flight/airport waiting times are outside scope. The itinerary has structured restaurant and attraction stop names; Photon geocodes them using OpenStreetMap data. After the traveller selects and verifies a hotel, OSRM optimizes each day's road-stop order using an approximate trip solver and returns route duration, distance and geometry. Day one ends at the hotel; subsequent days start and end there. Results show the ordered matched stops, estimated drive duration, unmatched-stop count and an OpenStreetMap directions link. If location matching or routing fails, no travel time is fabricated; the page says routing is unavailable and the itinerary remains usable. Public Photon/OSRM services are best-effort, may throttle requests, have no SLA and require attribution. No live traffic, guaranteed arrival time or flight routing is claimed.
+
 ---
 
 ## 3. Who this is for
@@ -203,6 +209,11 @@ Field validation for the two mandatory inputs stays specific (A16). Consequence,
 14. Works on a phone, one column, including the hotel list, the photo gallery, the popup and the occupancy summary.
 15. The Travio brand and the Q39 layout direction: logo-led navy header, search-style planning bar, trip-summary rail, horizontal hotel cards and a consistent navy/gold/white palette across the screen and downloads.
 16. An agent activity timeline for a real run: tool steps with running/success/failure states, cancel, retry after a cap/failure, a partial-plan banner, and an expandable UI-only trace of tools, counts and timings (Q40–Q43).
+17. A starting-location autocomplete and a car / fly-then-rent choice. Fly-then-rent requires choosing an arrival airport near the destination; the airport is the road-route origin, not a modeled flight endpoint.
+18. Structured restaurant and attraction stops per itinerary day. After a hotel is selected and verified, geocode those stops and optimize the daily road order using OpenStreetMap-based routing. Show matched stops on the route, provider duration/distance and an OpenStreetMap directions link; disclose any unmatched stops and exclude them rather than invent coordinates.
+19. Day one starts at the selected origin/arrival airport and ends at the selected hotel; later days start and end at that hotel. Estimated road duration excludes flights, traffic, parking and airport waiting. A failed free map lookup shows a labelled unavailable state, never a made-up 30-minute estimate.
+
+20. For each ready route, offer an alternative Google Maps directions link that preserves all points in order, splitting into mobile-safe consecutive legs if needed. Offer a KML download of ready daily route geometry and points for manual import into Google My Maps.
 
 **Rules confirmed and now locked:**
 - A single-day range is allowed. The maximum is one calendar month from the start date. The horizon ends at the last day of the calendar year after next (A15, A17, A18). The hotel stay is the same range; checkout is the day after the end date (Q26).
@@ -222,7 +233,7 @@ This is the list to read back to the client.
 | Not building | Why |
 |---|---|
 | Booking without the own-gateway payment, or own-gateway payment without the book call | Not in scope (Q44); the card is handled by the own gateway, and the booking is created only after payment succeeds and the booking form is complete. |
-| Live sightseeing, flight, train or routing lookups | Only weather and hotels are live (Q2 as amended). Travel time and place detail remain estimates or suggestions. |
+| Live flight booking, flight routing, train/transit routing, live traffic or guaranteed arrival times | Q47 covers only best-effort, map-derived road routes between itinerary stops; flights and real-time traffic remain outside scope. |
 | Multiple hotels per trip, split stays, room upgrades | One hotel per trip from one live search (Q20). |
 | Verified prices, quotes, live rates | Costs are estimates by construction. The hotel price is live but not a quote: the prebook price is treated as final for the verified state, the booking total is shown once a booking is created, and availability can change. |
 | Hotel tiers (budget / mid / premium) | Replaced by real offers with real prices (Q20). |
@@ -233,7 +244,7 @@ This is the list to read back to the client.
 | Photo galleries in the Excel file | Excel stays text-only (Q31). |
 | A PDF with every photo | The PDF embeds only the selected hotel's main photo, to keep it printable and fast (Q30). |
 | Current opening hours or "open now" | Knowledge has a cutoff (A12). |
-| Maps, routing, measured travel time | Travel time is an estimate (Q5 + Q2). |
+| Live traffic, flight/train directions, navigation turn-by-turn inside Travio | Q47 provides OpenStreetMap directions links and approximate road times; external map navigation remains the map provider's responsibility. |
 | Multi-destination or multi-city trips | **Q6.** |
 | Free-typed locations and free-text preferences | **Q3b, Q18.** |
 | Specific diagnostics on failure | **Q7:** one generic message when generation fails. Weather and hotel failures are labelled states, not the generic message. |
@@ -258,7 +269,8 @@ This is the list to read back to the client.
 | Tool trace in Excel/PDF | The trace is a UI-only diagnostic panel (Q42). |
 | A clone of Travelocity's content or features | The supplied screen is a **layout reference only** (Q39): no Travelocity logo, trademark, copy, member pricing, hearts, map inventory, property search, home listings, "300+ properties" claim or booking flow. |
 | Invented supply claims or ratings | The app shows only live Nuitee inventory and its own recommendations; no "300+ properties" or review count that Nuitee did not return. |
-| A map view or neighbourhood filters | Not in scope; the left rail is a trip summary, not a filter panel. |
+| A map search, custom full-screen map, or neighbourhood filters | Q47 limits maps to route results and ordered trip stops; the left rail remains a trip summary. |
+| Automatic Google My Maps account integration or map creation | Q48 uses a KML file the traveller imports and shares themselves; no Google sign-in or account access is requested. |
 | Favourites, member discounts, "reserve now, pay later" | Not built; they imply account/payment features the PRD excludes. |
 
 ---
@@ -323,8 +335,11 @@ Numbers are **proposed targets** (A9) until confirmed.
 30. **Agent trace:** 10/10 runs show a timeline with every executed call, status and duration; 0 supplier IDs or PII appear; the trace is absent from both downloads.
 31. **Agent safety:** 100% of prompt-injection fixtures in tool results are ignored; 0 form-value overrides; 0 automatic prebooks, bookings or payments.
 32. **Agent UI:** 10/10 SSE runs show ordered events and a final ready/partial/error state; cancel closes the run; a failed tool is a labelled step, not a dead page.
+33. **Route fidelity:** 10/10 route audits use the selected origin (or selected arrival airport), selected hotel and only successfully geocoded itinerary stops; all rendered durations/distances come from OSRM responses; 0 fabricated fallback times; every omitted stop is disclosed; 10/10 map links include the displayed ordered stops.
 
 ---
+
+34. **Google map interoperability:** every ready route has Google Maps links covering all ordered points in sequential legs of at most three intermediate waypoints; the KML imports into My Maps with one folder per ready day, its route geometry and all provider-backed stop placemarks; unavailable days are not represented as routes.
 
 ## 8. Open dependencies
 
@@ -343,6 +358,7 @@ Nothing is waiting on a decision any more. These are supplies. (The selectable-l
 | SSE/timeout support | Confirm the Python host and Vercel function limits support the 180-second agent stream; otherwise use a job + polling/SSE fallback. | member |
 | Brand assets | The supplied Travio logo (original file, ideally SVG or ≥2× PNG) and a reversed white/gold lockup for the navy header. The palette is set in §9; font licences are Google Fonts. | member |
 | Five test users | A 30-minute slot for the completion and download checks. | member |
+| Public routing services | Photon and the OSRM demo service require no API key for a low-volume pilot but are best-effort, may throttle, and have no SLA. Before high-volume or business-critical use, choose a supported hosted provider or self-host the OSM services. | member |
 
 ---
 
@@ -500,5 +516,10 @@ Answered items are recorded as decisions and stay in the list so nothing silentl
 - **A38 — Tool results are untrusted data.** Hotel names, descriptions and supplier text can contain instructions or malformed content. The agent labels them as data, truncates them, and never treats them as system/developer instructions.
 - **A39 — The trace is diagnostic, not customer copy.** It may show tool names, counts and timings, but no supplier IDs, API payloads, PII or raw hotel descriptions. It is not exported.
 - **A40 — Model tool-calling is not equal to tool reliability.** A successful single request does not prove schema fidelity, correct tool choice, multi-turn use, cap compliance or injection resistance; Q43's harness is the gate.
+- **A41 — Public OSM routing is best-effort.** Photon and the OSRM demo server can throttle or be unavailable. The UI shows routes only when the providers return valid matched points and a real route; there is no invented duration fallback. Production may require a dedicated or self-hosted service.
 
 **Q46 — STRIPE IS THE PAYMENT GATEWAY (added 13 Dec 2026).** Payment is collected by Stripe Checkout in test mode while sandbox hotel keys are in use. The backend creates a manual-capture session for the verified prebook amount and currency; the browser never sends card data to our API. A booking row is written only after Stripe reports an authorized payment for that plan/prebook/amount and the hotel supplier returns CONFIRMED; the PaymentIntent is captured after that. A refused booking cancels the authorization. Live keys require Stripe business verification; the supplier must then be paid through an agency/virtual card (open commercial question).
+
+**D51 (Q47) — Daily routes use only provider-matched stops.** The selected hotel, explicit starting point or arrival airport, and Photon-matched itinerary venues form the route. OSRM returns the ordered route and drive durations. Missing geocodes are shown as omitted; a missing OSRM route is shown as unavailable. No route time or location is synthesized.
+
+**D52 (Q48) — Google Maps and My Maps are optional consumers of OSRM route data.** Google directions URLs are generated without a Maps API key and are segmented to respect the mobile waypoint limit. A downloadable KML carries ready route geometry and provider-backed stops for manual My Maps import. No Google sign-in, paid Routes API or automatic map creation is in scope. Google Maps' recalculated route/time is separate from Travio's OSRM estimate.

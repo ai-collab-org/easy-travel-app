@@ -480,3 +480,124 @@ Status: DONE for the sandbox path; live card path UNVERIFIED.
 - Live-key bookings: NOT DONE. The supplier must be paid with an agency/virtual card; `nuitee.book()` refuses to book with a live key and no supplier card, and the endpoint cancels the Stripe authorization in that case.
 - Stripe webhooks: NOT DONE. Completion verifies the session/PaymentIntent server-side on the return call; production must add `payment_intent.succeeded` / `payment_intent.canceled` webhooks.
 - Stripe ids on the booking row: NOT DONE. The row stores `payment_method="stripe_checkout"` only; no migration for `stripe_session_id` / `stripe_payment_intent_id` yet.
+
+## 13 Dec 2026 — local build and run
+
+**Status per part**
+
+- Backend: DONE
+  evidence: FastAPI uvicorn on port 8000; `GET /health` -> `HTTP 200 {"status":"ok"}`.
+- Frontend: DONE
+  evidence: Next.js dev server on port 3001; `GET /` -> HTTP 200; `GET /api/backend/health` -> HTTP 200.
+- Frontend tests: DONE
+  evidence: `npm test` -> 51 tests passed, 0 failed.
+- Frontend typecheck: DONE
+  evidence: `npm run typecheck` -> no diagnostics.
+- Production build: DONE
+  evidence: `npm run build` -> compiled successfully and generated `/` and `/api/backend/[...path]`.
+- Backend tests: DONE
+  evidence: `pytest -q` -> 20 passed, 0 failed after explicit sandbox/live settings were supplied to booking unit tests.
+- Browser render: DONE
+  evidence: the application opened at http://127.0.0.1:3001/ and rendered the Travio form, saved Kolkata plan, live hotel card, downloads, day cards and earlier plans.
+
+**What broke and how I fixed it**
+
+1. `PlanForm.tsx` contained an orphaned nested `apiCreatePlan` try block after `refreshToPlan` and had two extra closing braces. This produced `Expected '}'` and `catch/finally expected` diagnostics. Removed only the orphaned fallback block and the extra brace; then `npm run typecheck` passed.
+2. Two backend booking tests depended on a real hotel key being present in `backend/.env`. Added explicit sandbox/live settings inside those tests so they test code branches instead of local secret availability.
+
+**Claims ledger**
+
+- The local backend and frontend are running: proven by HTTP 200 health checks.
+- The local browser page renders: proven by the browser snapshot on 13 Dec 2026.
+- Frontend tests, typecheck and production build pass: proven by command output above.
+- Backend tests pass: proven by pytest output of 20 passed.
+
+## Itinerary routing — current verification
+
+### Status per part
+
+- Route implementation and provider configuration: DONE. Evidence: Photon/OSRM configuration is documented in `README.md`, `backend/README.md`, and `backend/.env.example`; providers remain server-side.
+- Local services: DONE. Evidence: `GET http://localhost:3001/`, `GET http://localhost:3001/api/backend/health`, and `GET http://localhost:8000/health` each returned HTTP 200.
+- Location autocomplete: DONE. Evidence: `GET http://localhost:3001/api/backend/route-locations?q=Paris` returned HTTP 200 with 8 results; browser interaction showed Paris destination suggestions and starting-location suggestions.
+- Automated checks: DONE. Evidence: `npm test` printed 52 passed / 0 failed; `npm run typecheck` completed without diagnostics; backend pytest printed 27 passed; `npm run build` compiled successfully and generated `/`, `/_not-found`, and `/api/backend/[...path]`.
+- Responsive browser check: DONE. Evidence: screenshots were inspected at 1440x900 and 375x812; Playwright reported `horizontalOverflow=false` at both widths.
+- Full generated-itinerary-to-selected-hotel route flow and OpenStreetMap link opening: UNVERIFIED. The provider calculation was not re-run end-to-end from a newly generated itinerary in this verification pass.
+
+### What broke and how I fixed it
+
+- An initial verification script read the autocomplete response as `locations`; the actual response contract uses `results`. The endpoint itself returned HTTP 200. I corrected the probe to read `results` and confirmed 8 suggestions.
+
+### Claims ledger
+
+- Frontend and backend are serving locally: `Invoke-WebRequest` to the three URLs above returned HTTP 200.
+- Autocomplete is responding: the corrected `route-locations` probe returned HTTP 200 and 8 results.
+- Frontend tests pass: `npm test` printed 52 tests, 52 pass, 0 fail.
+- TypeScript checks pass: `npm run typecheck` exited 0 with no diagnostics.
+- Production build passes: `npm run build` printed `Compiled successfully`.
+- Backend tests pass: `backend\.venv\Scripts\python.exe -m pytest -q` printed `27 passed, 1 warning`.
+- Desktop and mobile widths have no horizontal overflow: browser checks at 1440 and 375 pixels both printed `horizontalOverflow=false`.
+- The complete live route-generation flow and map-link navigation: UNVERIFIED; not exercised in this pass.
+
+### What I would tell the next person
+
+- Start FastAPI on port 8000 before Next.js on port 3001. Configure the matching `INTERNAL_API_TOKEN` in `backend/.env` and root `.env.local`; set `PYTHON_API_URL=http://127.0.0.1:8000` in `.env.local`.
+- Photon and OSRM public defaults need no keys, but are best-effort community services and may throttle. To use alternatives, set `PHOTON_BASE_URL` and `OSRM_BASE_URL` in `backend/.env`, then restart FastAPI.
+
+## Google Maps and My Maps interoperability (Q48)
+
+### Status per part
+
+- Google Maps directions links: DONE in code. Links use the OSRM-ordered route points and split into consecutive legs of no more than three intermediate waypoints.
+- My Maps KML export: DONE in code. The downloadable KML groups ready days, includes provider-backed point placemarks and only emits route LineStrings when OSRM geometry exists. The export is limited to 5 MB; Google account access is not requested.
+- Focused frontend tests, typecheck, and production build: DONE. Evidence: `npm test` printed 58 passed / 0 failed; `npm run typecheck` exited 0; `npm run build` printed `Compiled successfully`.
+- Local app: DONE. Evidence: frontend, BFF health and backend health returned HTTP 200 after the build.
+- Active-plan route display: BLOCKED for visual end-to-end confirmation. The browser's current Washington plan says “Select a hotel to calculate routes for the itinerary” for all three days; it has no route-ready data, so no OSM/Google link or KML button is rendered. The current page measured `overflow=false` at 375 and 1440 pixels.
+- Hotel search: UNVERIFIED. One browser reload recorded two HTTP 500 responses from `/api/backend/hotels/search`; their cause was not established.
+- Import into a signed-in Google My Maps account: UNVERIFIED. The KML structure is unit-tested, but an actual Google account import was not performed.
+
+### What broke and how I fixed it
+
+- Typecheck initially failed because `RoutePointSchema` had no exported inferred type. Exported `RoutePoint`; `npm run typecheck` then exited 0.
+- A KML test expected trimmed coordinates while the generator deliberately writes six decimal places. Updated the assertion to match the stable KML representation; the rerun passed.
+
+### Claims ledger
+
+- Google route URLs preserve all ordered points, including long-route segmentation: `npm test` passed the segmentation and encoding tests.
+- KML escapes XML names, preserves longitude/latitude geometry order, omits unavailable days, and remains usable without geometry: `npm test` passed those focused cases.
+- Frontend tests: `npm test` printed 58 passed, 0 failed.
+- TypeScript and production build: `npm run typecheck` exited 0; `npm run build` printed `Compiled successfully`.
+- Current local services: `Invoke-WebRequest` returned HTTP 200 for `http://localhost:3001/`, `/api/backend/health`, and `http://localhost:8000/health`.
+- Ready-route browser rendering and actual My Maps import: UNVERIFIED because the active plan has no selected hotel/ready route and no Google account import was performed.
+
+### What I would tell the next person
+
+- To see the new links, create a plan with a starting location selected from autocomplete, then search for and select/verify a hotel. Links and KML are intentionally absent until routes are provider-ready.
+- Import a downloaded `.kml` in Google My Maps using **Add layer → Import**. Google Maps may recalculate its own directions/timing; the estimate shown in Travio remains OSRM-derived.
+- Diagnose the observed hotel-search 500 before claiming the full live itinerary-to-route flow works.
+
+## Status per part — 13 Dec 2026 run/test
+
+- Local frontend and backend: DONE. `Invoke-WebRequest` returned HTTP 200 for `http://localhost:3001/`, `http://localhost:3001/api/backend/health`, and `http://localhost:8000/health`, both before and after the production build.
+- Frontend tests and typecheck: DONE. `npm test` printed 58 passed, 0 failed; `npm run typecheck` exited 0.
+- Production frontend build: DONE. `npm run build` printed `Compiled successfully` and completed static page generation.
+- Backend tests: DONE. `backend\.venv\Scripts\python.exe -m pytest -q` printed `27 passed, 1 warning`.
+- Route location autocomplete: DONE. The local BFF returned HTTP 200 with 8 Paris results; browser interaction showed Paris suggestions and selected the Paris Charles de Gaulle airport after searching `Charles de Gaulle Airport`.
+- Hotel search and route links: BLOCKED. Clicking **Search again** displayed `Hotel API key is not configured.` and the request returned HTTP 500. `backend/.env` has `HOTEL_API_KEY` blank; the current saved plan also has no selected hotel, so route/map links are intentionally absent.
+
+## What broke and how I fixed it
+
+No source-code failure was found in the build or test suites. The live hotel search is blocked by missing local configuration, not by the route-link implementation. The backend setting is `HOTEL_API_KEY`; configure a valid LiteAPI/Nuitee key in `backend/.env` and restart FastAPI before testing hotel selection and ready-route links. No key was printed or changed.
+
+## Claims ledger
+
+- Frontend, BFF health, and backend health are responsive: `Invoke-WebRequest` returned HTTP 200 for all three URLs listed above.
+- Frontend tests: `npm test` printed `58` passed and `0` failed.
+- TypeScript check: `npm run typecheck` exited 0.
+- Production build: `npm run build` printed `Compiled successfully`.
+- Backend tests: `backend\.venv\Scripts\python.exe -m pytest -q` printed `27 passed, 1 warning`.
+- Paris and airport autocomplete: browser interaction returned 8 Paris suggestions and one Paris Charles de Gaulle airport suggestion; selecting it populated the arrival-airport field.
+- Hotel search and route-ready UI: BLOCKED by blank `HOTEL_API_KEY`; clicking **Search again** showed `Hotel API key is not configured.` with HTTP 500. Google Maps/KML rendering on a route-ready itinerary remains UNVERIFIED.
+
+## What I would tell the next person
+
+The local app is running and its frontend/backend checks pass. Add `HOTEL_API_KEY` to `backend/.env`, restart FastAPI, then search/select a hotel to verify route generation and the Google Maps/KML controls in the browser.

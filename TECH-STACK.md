@@ -2,6 +2,8 @@
 
 **Status:** DRAFT, v5 · Written 26 November 2026 · Updated 2 December 2026 · Inputs: `PRD.md` (Rev 11) and **100 users**.
 
+> **Architecture superseded:** the split Next.js + FastAPI design and current routing amendment are documented in [`TECH-STACK-WITH-PYTHON.md`](./TECH-STACK-WITH-PYTHON.md). Use that file for implementation; this document preserves earlier design history.
+
 This document answers one question: **what do we build it with, and why that?** Every choice below is paired with the PRD constraint that forced it. Where a choice is only a preference, it is labelled as one and it is not in the stack.
 
 > **Amendment, 26 Nov 2026 (after the build instruction).** Plans are now stored in Supabase and read with the publishable browser key. This supersedes §3.5's service-role-only access and §3.6/§3.7's "nothing stored". One table, `plans`; RLS on; anon select/insert/update/delete; grants in the same migration. There is still no auth, so anyone with the project URL and that publishable key can read, insert, update and delete every saved plan. The model key, if added later, stays server-side. With no model key configured, the app falls back to a clearly labelled built-in sample — the model path is implemented but has not been run.

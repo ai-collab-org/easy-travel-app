@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
-from urllib.parse import urlparse
+import math
+from urllib.parse import quote, urlparse
 import httpx
 from cachetools import TTLCache
 from fastapi import HTTPException
@@ -10,6 +11,15 @@ from .models import HotelOffer, HotelPhotos, Photo, RoomPhotos, TaxLine
 
 offer_cache: TTLCache = TTLCache(maxsize=64, ttl=300)
 photo_cache: TTLCache = TTLCache(maxsize=64, ttl=300)
+hotel_location_cache: TTLCache = TTLCache(maxsize=128, ttl=1800)
+
+
+def _coordinate(hotel: dict, *keys: str, minimum: float, maximum: float) -> float | None:
+    for key in keys:
+        value = hotel.get(key)
+        if isinstance(value, (int, float)) and math.isfinite(value) and minimum <= value <= maximum:
+            return float(value)
+    return None
 
 
 def allowed_photo(url: str | None) -> bool:
@@ -164,6 +174,8 @@ def normalise_offers(payload: dict, content: list[dict], nights: int, searched_a
                 hotelId=str(hotel_id),
                 name=name,
                 address=hotel.get("address") or "",
+                lat=_coordinate(hotel, "latitude", "lat", minimum=-90, maximum=90),
+                lon=_coordinate(hotel, "longitude", "lon", "lng", minimum=-180, maximum=180),
                 stars=hotel.get("stars") if isinstance(hotel.get("stars"), int) else None,
                 rating=hotel.get("rating") if isinstance(hotel.get("rating"), (int, float)) else None,
                 photoUrl=photo if allowed_photo(photo) else None,
@@ -286,6 +298,29 @@ async def hotel_photos(hotel_id: str) -> HotelPhotos:
         rooms=rooms,
     )
     photo_cache[hotel_id] = result
+    return result
+
+
+async def hotel_coordinates(hotel_id: str) -> tuple[str | None, float | None, float | None]:
+    if hotel_id in hotel_location_cache:
+        return hotel_location_cache[hotel_id]
+    data = await _request(f"/data/hotels?hotelIds={quote(hotel_id, safe='')}", timeout=12)
+    rows = data.get("data") or []
+    hotel = next(
+        (row for row in rows if str(row.get("id") or "") == hotel_id),
+        None,
+    )
+    if not hotel and len(rows) == 1:
+        hotel = rows[0]
+    if not hotel:
+        result = (None, None, None)
+    else:
+        result = (
+            hotel.get("name") if isinstance(hotel.get("name"), str) else None,
+            _coordinate(hotel, "latitude", "lat", minimum=-90, maximum=90),
+            _coordinate(hotel, "longitude", "lon", "lng", minimum=-180, maximum=180),
+        )
+    hotel_location_cache[hotel_id] = result
     return result
 
 

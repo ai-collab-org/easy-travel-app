@@ -42,11 +42,18 @@ def test_offer_normalisation_merges_content():
             }
         ]
     }
-    content = [{"id": "h1", "name": "Hotel One", "main_photo": "https://q-xx.bstatic.com/a.jpg"}]
+    content = [{
+        "id": "h1",
+        "name": "Hotel One",
+        "latitude": 48.8566,
+        "longitude": 2.3522,
+        "main_photo": "https://q-xx.bstatic.com/a.jpg",
+    }]
     offers = normalise_offers(payload, content, 2, "2026-12-03T00:00:00Z", "INR")
     assert len(offers) == 1
     assert offers[0].total == 200 and offers[0].per_night == 100
     assert offers[0].currency == "INR" and offers[0].room_id == "r1"
+    assert offers[0].lat == 48.8566 and offers[0].lon == 2.3522
 
 
 def test_photo_policy_and_price_stripping():
