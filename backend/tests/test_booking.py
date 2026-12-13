@@ -134,7 +134,7 @@ def test_payments_refuse_to_start_without_a_key(monkeypatch):
 
     async def run():
         with pytest.raises(HTTPException) as err:
-            await payments.create_checkout("plan", "prebook", "Hotel", 10.0, "USD")
+            await payments.create_checkout("plan", "prebook", "Hotel", 10.0, "USD", "")
         assert err.value.detail == "Stripe is not configured."
         with pytest.raises(HTTPException):
             await payments.authorized_payment("cs_test_x", "plan", "prebook", 10.0, "USD")
@@ -151,3 +151,37 @@ def test_book_live_without_an_agency_card_is_refused(monkeypatch):
         assert "Nothing was charged" in err.value.detail
 
     asyncio.run(run())
+
+
+class _Req:
+    def __init__(self, headers):
+        self.headers = headers
+
+
+def test_public_base_url_comes_from_the_browser_origin(monkeypatch):
+    monkeypatch.setattr(payments.settings, "app_base_url", "")
+    req = _Req({"origin": "https://travio-app-steel.vercel.app"})
+    assert payments.public_base_url(req) == "https://travio-app-steel.vercel.app"
+    req = _Req({"origin": "http://localhost:3001"})
+    assert payments.public_base_url(req) == "http://localhost:3001"
+    req = _Req({"referer": "https://travio-app-steel.vercel.app/?plan=x"})
+    assert payments.public_base_url(req) == "https://travio-app-steel.vercel.app"
+
+
+def test_public_base_url_refuses_foreign_origins(monkeypatch):
+    monkeypatch.setattr(payments.settings, "app_base_url", "")
+    with pytest.raises(HTTPException):
+        payments.public_base_url(_Req({"origin": "https://evil.example"}))
+    with pytest.raises(HTTPException):
+        payments.public_base_url(_Req({}))
+
+
+def test_public_base_url_prefers_a_real_configured_value(monkeypatch):
+    monkeypatch.setattr(payments.settings, "app_base_url", "https://travio.example")
+    assert payments.public_base_url(_Req({"origin": "https://evil.example"})) == "https://travio.example"
+
+
+def test_public_base_url_ignores_a_localhost_config_on_a_hosted_origin(monkeypatch):
+    monkeypatch.setattr(payments.settings, "app_base_url", "http://localhost:3001")
+    req = _Req({"origin": "https://travio-app-steel.vercel.app"})
+    assert payments.public_base_url(req) == "https://travio-app-steel.vercel.app"

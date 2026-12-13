@@ -12,7 +12,7 @@ from .agent import run_agent, run_agent_stream
 from .repo import repo
 from .exports import build_pdf, build_xlsx, filename
 from .emailer import send_email, send_export_email
-from .payments import authorized_payment, cancel, capture, create_checkout
+from .payments import authorized_payment, cancel, capture, create_checkout, public_base_url
 
 app = FastAPI(title="Travio API", version="1.0.0")
 
@@ -199,13 +199,18 @@ async def _verified_hotel(plan_id: str):
 
 
 @app.post("/api/v1/plans/{plan_id}/checkout")
-async def start_checkout(plan_id: str, req: CheckoutRequest):
+async def start_checkout(plan_id: str, req: CheckoutRequest, request: Request):
     row, hotel, prebook_id, price, currency = await _verified_hotel(plan_id)
     existing = await repo.confirmed_booking(plan_id, prebook_id)
     if existing:
         raise HTTPException(409, "This hotel offer is already booked on this plan.")
     session = await create_checkout(
-        plan_id, prebook_id, hotel.get("name") or "", price, currency
+        plan_id,
+        prebook_id,
+        hotel.get("name") or "",
+        price,
+        currency,
+        public_base_url(request),
     )
     return {
         "url": session["url"],

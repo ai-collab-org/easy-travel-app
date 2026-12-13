@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import HTTPException
 
@@ -40,8 +41,31 @@ def _field(obj: Any, name: str, default: Any = None) -> Any:
     return getattr(obj, name, default)
 
 
-def _checkout_urls(plan_id: str) -> tuple[str, str]:
-    base = settings.app_base_url.rstrip("/")
+def public_base_url(request) -> str:
+    """The URL Stripe returns to. Configured value wins; otherwise use the
+    browser's origin, restricted to localhost and *.vercel.app."""
+    configured = settings.app_base_url.strip().rstrip("/")
+    is_local = configured.startswith(("http://localhost", "http://127.0.0.1"))
+    if configured and not is_local:
+        return configured
+    origin = request.headers.get("origin") or ""
+    if not origin:
+        referer = request.headers.get("referer") or ""
+        parts = urlsplit(referer)
+        if parts.scheme and parts.netloc:
+            origin = f"{parts.scheme}://{parts.netloc}"
+    parts = urlsplit(origin)
+    host = (parts.hostname or "").lower()
+    if parts.scheme in ("http", "https") and host:
+        if host in ("localhost", "127.0.0.1") or host.endswith(".vercel.app"):
+            return f"{parts.scheme}://{parts.netloc}"
+    if configured:
+        return configured
+    raise HTTPException(400, "The app URL is not configured.")
+
+
+def _checkout_urls(plan_id: str, base: str) -> tuple[str, str]:
+    base = base.rstrip("/")
     success = (
         f"{base}/?plan={plan_id}&checkout=return"
         "&session_id={CHECKOUT_SESSION_ID}#hotels"
@@ -56,10 +80,11 @@ async def create_checkout(
     hotel_name: str,
     amount: float,
     currency: str,
+    base_url: str,
 ) -> dict:
     _client()
     unit_amount = minor_units(amount)
-    success_url, cancel_url = _checkout_urls(plan_id)
+    success_url, cancel_url = _checkout_urls(plan_id, base_url)
     name = (hotel_name or "Hotel booking").strip()[:120]
 
     def run():
