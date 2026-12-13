@@ -466,3 +466,17 @@ Status: DONE for the sandbox path; live card path UNVERIFIED.
 - Evidence: prebook 200; `CREDIT_CARD` on the sandbox key → HTTP 400 `4003 invalid payment method`; `ACC_CREDIT_CARD` → 200 `bookingId hjy7KRyp4 CONFIRMED`; API e2e → verify 200, book 201 `O2hdSdNoI CONFIRMED`, confirmation email sent, GET persisted, email PDF 200; Playwright UI → booking dialog booked `H7DvNfD_Q`, email form sent, plan 1 panel shows `O2hdSdNoI`, 375px no horizontal overflow; `npm test` 52 pass, backend pytest 12 pass, `npm run build` pass.
 - Open: live Nuitee key must enable `CREDIT_CARD` (UNVERIFIED); the Stripe SDK is not used by the chosen `billingInfo` wiring (secret key stored but unused; publishable key not needed for this path).
 - Local servers: frontend http://localhost:3000 (running), backend http://127.0.0.1:8000 (running).
+
+## Stripe checkout gateway (13 Dec 2026, local)
+
+**Status per part**
+
+- Backend payments: DONE. evidence: `POST /api/v1/plans/{id}/checkout` returned a `checkout.stripe.com` URL and `POST /checkout/complete` returned `{"booking":{"booking_id":"FG4xcxm3W","status":"CONFIRMED",...}}` with 201.
+- Customer authorization + capture: DONE. evidence: Stripe session `cs_test_a0St…` → `payment_status=paid`; PaymentIntent `pi_3Um50xCWCmAiv8tM1PeR8im0` → `status=succeeded`, `capture_method=manual`; charge `ch_3Um50xCWCmAiv8tM18mm3IUh` → `paid=true`, `captured=true`, `amount_captured=111076` USD.
+- Card data never reaches the backend: DONE. evidence: `app/models.py` no longer has `CardDetails`; `BookingDialog.tsx` posts only holder + guests; payment fields are Stripe-hosted.
+- Confirmation email: DONE. evidence: Composio `GMAIL_FETCH_EMAILS` query `FG4xcxm3W` returned the SENT message at `2026-12-13T05:08:12Z`.
+- Duplicate return: DONE. evidence: second `/checkout/complete` for the same session returned the same booking row (id `90286415-…`), no second charge.
+- Tests/build: DONE. evidence: `npm test` 51 pass / 0 fail; `tsc --noEmit` clean; `npm run build` compiled; backend pytest 15 passed.
+- Live-key bookings: NOT DONE. The supplier must be paid with an agency/virtual card; `nuitee.book()` refuses to book with a live key and no supplier card, and the endpoint cancels the Stripe authorization in that case.
+- Stripe webhooks: NOT DONE. Completion verifies the session/PaymentIntent server-side on the return call; production must add `payment_intent.succeeded` / `payment_intent.canceled` webhooks.
+- Stripe ids on the booking row: NOT DONE. The row stores `payment_method="stripe_checkout"` only; no migration for `stripe_session_id` / `stripe_payment_intent_id` yet.

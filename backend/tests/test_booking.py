@@ -7,8 +7,10 @@ import respx
 from pydantic import ValidationError
 
 from app.config import settings
-from app.models import CreateBookingRequest, EmailExportRequest
+from app.models import CheckoutCompleteRequest, CheckoutRequest, EmailExportRequest
 from app.nuitee import book
+from app import payments
+from fastapi import HTTPException
 
 
 def valid_booking() -> dict:
@@ -27,45 +29,39 @@ def valid_booking() -> dict:
                 "email": "ame@example.com",
             }
         ],
-        "card": {
-            "number": "4242 4242 4242 4242",
-            "cvc": "123",
-            "expiryMonth": "12",
-            "expiryYear": "2030",
-        },
     }
 
 
-def test_booking_request_normalises_card_number():
-    req = CreateBookingRequest.model_validate(valid_booking())
-    assert req.card.number == "4242424242424242"
-    payload = req.holder.model_dump(by_alias=True)
-    assert payload["firstName"] == "Ame"
+def test_checkout_request_accepts_a_valid_holder():
+    req = CheckoutRequest.model_validate(valid_booking())
+    import json as _json
+
+    payload = _json.loads(req.model_dump_json(by_alias=True))
+    assert payload["holder"]["firstName"] == "Ame"
+    assert payload["guests"][0]["occupancyNumber"] == 1
 
 
-def test_booking_request_rejects_bad_email():
+def test_checkout_request_rejects_bad_email():
     body = valid_booking()
     body["holder"]["email"] = "not-an-email"
     with pytest.raises(ValidationError):
-        CreateBookingRequest.model_validate(body)
+        CheckoutRequest.model_validate(body)
 
 
-def test_booking_request_rejects_bad_card():
-    body = valid_booking()
-    body["card"]["cvc"] = "1"
-    with pytest.raises(ValidationError):
-        CreateBookingRequest.model_validate(body)
-    body = valid_booking()
-    body["card"]["number"] = "4242"
-    with pytest.raises(ValidationError):
-        CreateBookingRequest.model_validate(body)
-
-
-def test_booking_request_requires_guests():
+def test_checkout_request_requires_guests():
     body = valid_booking()
     body["guests"] = []
     with pytest.raises(ValidationError):
-        CreateBookingRequest.model_validate(body)
+        CheckoutRequest.model_validate(body)
+
+
+def test_checkout_complete_requires_a_session_id():
+    body = valid_booking()
+    with pytest.raises(ValidationError):
+        CheckoutCompleteRequest.model_validate(body)
+    body["sessionId"] = "cs_test_1234567890"
+    req = CheckoutCompleteRequest.model_validate(body)
+    assert req.session_id == "cs_test_1234567890"
 
 
 def test_email_request_validates_email_and_format():
@@ -80,7 +76,6 @@ def test_book_sandbox_uses_acc_credit_card():
     body = valid_booking()
     holder = body["holder"]
     guests = body["guests"]
-    card = body["card"]
 
     async def run():
         with respx.mock:
@@ -100,7 +95,7 @@ def test_book_sandbox_uses_acc_credit_card():
                     },
                 )
             )
-            result = await book("PB123", holder, guests, card)
+            result = await book("PB123", holder, guests)
             sent = json.loads(route.calls[0].request.content)
             assert route.called
             assert sent["prebookId"] == "PB123"
@@ -119,6 +114,40 @@ def test_book_rejects_missing_booking_id():
                 return_value=httpx.Response(200, json={"data": {}})
             )
             with pytest.raises(Exception):
-                await book("PB123", valid_booking()["holder"], valid_booking()["guests"], valid_booking()["card"])
+                await book("PB123", valid_booking()["holder"], valid_booking()["guests"])
+
+    asyncio.run(run())
+
+
+def test_payment_amounts_are_converted_to_minor_units():
+    assert payments.minor_units(431.16) == 43116
+    assert payments.minor_units(0.1 + 0.2) == 30
+    assert payments.minor_units(104392.89) == 10439289
+    with pytest.raises(HTTPException):
+        payments.minor_units(0)
+    with pytest.raises(HTTPException):
+        payments.minor_units(-5)
+
+
+def test_payments_refuse_to_start_without_a_key(monkeypatch):
+    monkeypatch.setattr(payments.settings, "stripe_secret_key", "")
+
+    async def run():
+        with pytest.raises(HTTPException) as err:
+            await payments.create_checkout("plan", "prebook", "Hotel", 10.0, "USD")
+        assert err.value.detail == "Stripe is not configured."
+        with pytest.raises(HTTPException):
+            await payments.authorized_payment("cs_test_x", "plan", "prebook", 10.0, "USD")
+
+    asyncio.run(run())
+
+
+def test_book_live_without_an_agency_card_is_refused(monkeypatch):
+    monkeypatch.setattr(settings, "sandbox", False)
+
+    async def run():
+        with pytest.raises(HTTPException) as err:
+            await book("PB123", valid_booking()["holder"], valid_booking()["guests"])
+        assert "Nothing was charged" in err.value.detail
 
     asyncio.run(run())

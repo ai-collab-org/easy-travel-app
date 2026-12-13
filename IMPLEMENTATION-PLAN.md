@@ -463,3 +463,7 @@ The member asked for the whole working app in one instruction, so the per-step p
 | 23 Budget range + badge | **DONE** | ₹22,000–₹26,000 showed 3 in range / 7 outside, badge on Hôtel Malte, show-all revealed 10, no-match showed 3 nearest and no badge |
 
 Also not built from the stack: Tailwind (the repo's own CSS is used), `@playwright/test`, rate limiting, the `gen_error` table, and the `place_cache` table. Each is recorded in `REPORT.md`. **Phases D, E, F and G are built and running locally; nothing is deployed.**
+
+### Step 28 — Stripe Checkout gateway (implemented locally, 13 Dec 2026)
+
+Replaced the in-app card form with Stripe Checkout (hosted, card-only) and manual capture: `POST /plans/{id}/checkout` creates the session for the verified prebook amount; `POST /plans/{id}/checkout/complete` verifies the PaymentIntent is `requires_capture` for that plan/prebook/amount/currency, calls `/rates/book` without guest card data (sandbox uses `ACC_CREDIT_CARD`), writes the booking, then captures and emails. A supplier refusal cancels the authorization (nothing charged). Verify: a $1,110.76 Stripe test-card booking returned CONFIRMED, the PaymentIntent captured 111076 USD, and the confirmation email arrived. Not built: Stripe webhooks (production must add `payment_intent.succeeded` handling), live supplier agency card, and storing Stripe ids on the `bookings` row.

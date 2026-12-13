@@ -2,7 +2,17 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { apiFetchBooking, apiSearchHotels, apiVerifyHotel } from "@/lib/api";
+import {
+  apiCompleteCheckout,
+  apiFetchBooking,
+  apiSearchHotels,
+  apiVerifyHotel,
+} from "@/lib/api";
+import {
+  checkoutReturn,
+  clearCheckoutDraft,
+  loadCheckoutDraft,
+} from "@/lib/booking";
 import { splitOccupancies } from "@/lib/input";
 import { formatMoney, isCurrency } from "@/lib/money";
 import {
@@ -81,6 +91,7 @@ export default function HotelSection({ row }: { row: PlanRow }) {
   const [emailSent, setEmailSent] = useState(false);
   const [bookingOpen, setBookingOpen] = useState(false);
   const [bookingHotel, setBookingHotel] = useState<HotelSnapshot | null>(null);
+  const [confirming, setConfirming] = useState(false);
 
   const split = splitOccupancies(row.adults, row.children_ages, row.rooms);
   const summary = split.ok ? split.summary.join(" · ") : split.message;
@@ -154,6 +165,50 @@ export default function HotelSection({ row }: { row: PlanRow }) {
     return () => {
       alive = false;
     };
+  }, [row.id]);
+
+  useEffect(() => {
+    const outcome = checkoutReturn(window.location.search);
+    if (!outcome) return;
+    const clean = new URL(window.location.href);
+    clean.searchParams.delete("checkout");
+    clean.searchParams.delete("session_id");
+    window.history.replaceState({}, "", clean.pathname + clean.search + clean.hash);
+    if (outcome.kind === "cancel") {
+      setNote("Payment cancelled. Nothing was charged.");
+      return;
+    }
+    const draft = loadCheckoutDraft(row.id);
+    if (!draft) {
+      setError(
+        "The payment came back without the traveller details. The holder is only authorized; nothing was charged.",
+      );
+      return;
+    }
+    let alive = true;
+    setConfirming(true);
+    setError(null);
+    void apiCompleteCheckout(row.id, {
+      sessionId: outcome.sessionId,
+      holder: draft.holder,
+      guests: draft.guests,
+    }).then((result) => {
+      if (!alive) return;
+      setConfirming(false);
+      if (!result.ok) {
+        setError(result.message);
+        return;
+      }
+      clearCheckoutDraft(row.id);
+      setBooking(result.booking);
+      setEmailSent(result.emailSent);
+      router.refresh();
+    });
+    return () => {
+      alive = false;
+    };
+    // Respond to the Stripe return once per plan.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [row.id]);
 
   useEffect(() => {
@@ -271,6 +326,13 @@ export default function HotelSection({ row }: { row: PlanRow }) {
             </p>
             {SANDBOX ? (
               <p className="hotel-sandbox">Sandbox rates — test bookings only</p>
+            ) : null}
+            {confirming ? (
+              <div className="hotel-booking">
+                <p className="hotel-booking-title">
+                  Payment authorized — confirming the booking with the hotel…
+                </p>
+              </div>
             ) : null}
             {booking ? (
               <div className="hotel-booking">
@@ -481,12 +543,6 @@ export default function HotelSection({ row }: { row: PlanRow }) {
           onClose={() => {
             setBookingOpen(false);
             setBookingHotel(null);
-          }}
-          onBooked={(saved, sent) => {
-            setBooking(saved);
-            setEmailSent(sent);
-            setBookingHotel(null);
-            router.refresh();
           }}
         />
       ) : null}

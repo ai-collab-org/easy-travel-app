@@ -144,7 +144,26 @@ export async function streamAgentRun(
   }
 }
 
-export async function apiBookHotel(
+export async function apiStartCheckout(
+  planId: string,
+  payload: unknown,
+): Promise<{ ok: true; url: string } | { ok: false; message: string }> {
+  try {
+    const res = await fetch(`/api/backend/plans/${planId}/checkout`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) return { ok: false, message: await readError(res) };
+    const json = (await res.json()) as { url?: string };
+    if (!json.url) return { ok: false, message: "The payment page was not created." };
+    return { ok: true, url: json.url };
+  } catch {
+    return { ok: false, message: "The payment service is not reachable." };
+  }
+}
+
+export async function apiCompleteCheckout(
   planId: string,
   payload: unknown,
 ): Promise<
@@ -152,7 +171,7 @@ export async function apiBookHotel(
   | { ok: false; message: string }
 > {
   try {
-    const res = await fetch(`/api/backend/plans/${planId}/bookings`, {
+    const res = await fetch(`/api/backend/plans/${planId}/checkout/complete`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(payload),

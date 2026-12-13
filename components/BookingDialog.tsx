@@ -1,15 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { apiBookHotel } from "@/lib/api";
+import { apiStartCheckout } from "@/lib/api";
 import {
   buildGuests,
   digitsOnly,
-  splitExpiry,
-  validateCard,
+  saveCheckoutDraft,
   validateTraveller,
 } from "@/lib/booking";
-import type { Booking, HotelSnapshot } from "@/lib/hotel";
+import type { HotelSnapshot } from "@/lib/hotel";
 
 export default function BookingDialog({
   planId,
@@ -19,7 +18,6 @@ export default function BookingDialog({
   checkout,
   sandbox,
   onClose,
-  onBooked,
 }: {
   planId: string;
   hotel: HotelSnapshot;
@@ -28,14 +26,9 @@ export default function BookingDialog({
   checkout: string;
   sandbox: boolean;
   onClose: () => void;
-  onBooked: (booking: Booking, emailSent: boolean) => void;
 }) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
-  const [step, setStep] = useState<"pay" | "details">("pay");
-  const [cardNumber, setCardNumber] = useState("");
-  const [expiry, setExpiry] = useState("");
-  const [cvc, setCvc] = useState("");
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [email, setEmail] = useState("");
@@ -61,22 +54,6 @@ export default function BookingDialog({
     };
   }, []);
 
-  function continueToDetails() {
-    const expiryParts = splitExpiry(expiry);
-    const problem = validateCard({
-      number: cardNumber,
-      cvc,
-      expiryMonth: expiryParts.month,
-      expiryYear: expiryParts.year,
-    });
-    if (problem) {
-      setError(problem);
-      return;
-    }
-    setError(null);
-    setStep("details");
-  }
-
   async function submit() {
     const traveller = { firstName, lastName, email, phone };
     const problem = validateTraveller(traveller);
@@ -84,31 +61,27 @@ export default function BookingDialog({
       setError(problem);
       return;
     }
-    const expiryParts = splitExpiry(expiry);
+    const holder = {
+      firstName: firstName.trim(),
+      lastName: lastName.trim(),
+      email: email.trim(),
+      phone: digitsOnly(phone),
+    };
+    const guests = buildGuests(traveller, rooms);
     setSubmitting(true);
     setError(null);
     try {
-      const result = await apiBookHotel(planId, {
-        card: {
-          number: digitsOnly(cardNumber),
-          cvc: cvc.trim(),
-          expiryMonth: expiryParts.month,
-          expiryYear: expiryParts.year,
-        },
-        holder: {
-          firstName: firstName.trim(),
-          lastName: lastName.trim(),
-          email: email.trim(),
-          phone: digitsOnly(phone),
-        },
-        guests: buildGuests(traveller, rooms),
-      });
+      const result = await apiStartCheckout(planId, { holder, guests });
       if (!result.ok) {
         setError(result.message);
         return;
       }
-      onBooked(result.booking, result.emailSent);
-      onClose();
+      saveCheckoutDraft(planId, {
+        holder,
+        guests,
+        hotelName: hotel.name,
+      });
+      window.location.assign(result.url);
     } finally {
       setSubmitting(false);
     }
@@ -139,144 +112,87 @@ export default function BookingDialog({
           <span>final price verified with the hotel</span>
         </p>
 
-        {step === "pay" ? (
-          <div className="booking-step">
-            <h3 className="booking-step-title">1 · Payment</h3>
-            <div className="form-grid-3">
-              <div className="field field-wide">
-                <label htmlFor="card-number">Card number</label>
-                <input
-                  id="card-number"
-                  className="input"
-                  inputMode="numeric"
-                  autoComplete="cc-number"
-                  value={cardNumber}
-                  onChange={(event) => setCardNumber(event.target.value)}
-                  placeholder="4242 4242 4242 4242"
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="card-expiry">Expiry (MM/YY)</label>
-                <input
-                  id="card-expiry"
-                  className="input"
-                  inputMode="numeric"
-                  autoComplete="cc-exp"
-                  value={expiry}
-                  onChange={(event) => setExpiry(event.target.value)}
-                  placeholder="12/30"
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="card-cvc">Security code</label>
-                <input
-                  id="card-cvc"
-                  className="input"
-                  inputMode="numeric"
-                  autoComplete="cc-csc"
-                  value={cvc}
-                  onChange={(event) => setCvc(event.target.value)}
-                  placeholder="123"
-                />
-              </div>
+        <div className="booking-step">
+          <h3 className="booking-step-title">Traveller details</h3>
+          <p className="booking-hint">
+            The same traveller details are used for the booking holder and for
+            each of the {rooms === 1 ? "1 room" : `${rooms} rooms`}.
+          </p>
+          <div className="form-grid">
+            <div className="field">
+              <label htmlFor="first-name">First name</label>
+              <input
+                id="first-name"
+                className="input"
+                autoComplete="given-name"
+                value={firstName}
+                onChange={(event) => setFirstName(event.target.value)}
+              />
             </div>
-            {sandbox ? (
-              <p className="booking-hint">
-                Sandbox — use test card 4242 4242 4242 4242, any 3 digits for
-                the security code and any future expiry. No real charge is made.
-              </p>
-            ) : (
-              <p className="booking-hint">
-                Your card details are handled by the hotel payment service.
-              </p>
-            )}
-            {error ? (
-              <p className="form-error" role="alert">
-                {error}
-              </p>
-            ) : null}
-            <div className="booking-actions">
-              <button type="button" className="btn btn-primary" onClick={continueToDetails}>
-                Continue to traveller details
-              </button>
+            <div className="field">
+              <label htmlFor="last-name">Last name</label>
+              <input
+                id="last-name"
+                className="input"
+                autoComplete="family-name"
+                value={lastName}
+                onChange={(event) => setLastName(event.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="booking-email">Email</label>
+              <input
+                id="booking-email"
+                className="input"
+                type="email"
+                autoComplete="email"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="booking-phone">Phone</label>
+              <input
+                id="booking-phone"
+                className="input"
+                type="tel"
+                autoComplete="tel"
+                value={phone}
+                onChange={(event) => setPhone(event.target.value)}
+              />
             </div>
           </div>
-        ) : (
-          <div className="booking-step">
-            <h3 className="booking-step-title">2 · Traveller details</h3>
-            <p className="booking-hint">
-              The same traveller details are used for the booking holder and for
-              each of the {rooms === 1 ? "1 room" : `${rooms} rooms`}.
+          <p className="booking-hint">
+            Payment is taken on Stripe&apos;s secure page. Your card details never
+            touch Travio&apos;s servers.
+            {sandbox
+              ? " Test mode — use card 4242 4242 4242 4242, any future expiry and CVC."
+              : ""}
+          </p>
+          {error ? (
+            <p className="form-error" role="alert">
+              {error}
             </p>
-            <div className="form-grid">
-              <div className="field">
-                <label htmlFor="first-name">First name</label>
-                <input
-                  id="first-name"
-                  className="input"
-                  autoComplete="given-name"
-                  value={firstName}
-                  onChange={(event) => setFirstName(event.target.value)}
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="last-name">Last name</label>
-                <input
-                  id="last-name"
-                  className="input"
-                  autoComplete="family-name"
-                  value={lastName}
-                  onChange={(event) => setLastName(event.target.value)}
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="booking-email">Email</label>
-                <input
-                  id="booking-email"
-                  className="input"
-                  type="email"
-                  autoComplete="email"
-                  value={email}
-                  onChange={(event) => setEmail(event.target.value)}
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="booking-phone">Phone</label>
-                <input
-                  id="booking-phone"
-                  className="input"
-                  type="tel"
-                  autoComplete="tel"
-                  value={phone}
-                  onChange={(event) => setPhone(event.target.value)}
-                />
-              </div>
-            </div>
-            {error ? (
-              <p className="form-error" role="alert">
-                {error}
-              </p>
-            ) : null}
-            <div className="booking-actions">
-              <button
-                type="button"
-                className="btn btn-ghost"
-                onClick={() => setStep("pay")}
-                disabled={submitting}
-              >
-                Back
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => void submit()}
-                disabled={submitting}
-              >
-                {submitting ? "Booking…" : "Pay & book"}
-              </button>
-            </div>
+          ) : null}
+          <div className="booking-actions">
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={onClose}
+              disabled={submitting}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => void submit()}
+              disabled={submitting}
+            >
+              {submitting ? "Opening payment…" : "Continue to payment"}
+            </button>
           </div>
-        )}
+        </div>
       </div>
     </dialog>
   );

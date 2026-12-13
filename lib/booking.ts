@@ -1,10 +1,3 @@
-export type CardInput = {
-  number: string;
-  cvc: string;
-  expiryMonth: string;
-  expiryYear: string;
-};
-
 export type TravellerInput = {
   firstName: string;
   lastName: string;
@@ -27,47 +20,6 @@ export function validEmail(value: string): boolean {
 
 export function digitsOnly(value: string): string {
   return value.replace(/\D/g, "");
-}
-
-export function splitExpiry(value: string): { month: string; year: string } {
-  const digits = digitsOnly(value);
-  if (digits.length === 3) {
-    return { month: `0${digits.slice(0, 1)}`, year: `20${digits.slice(1)}` };
-  }
-  if (digits.length === 4) {
-    return { month: digits.slice(0, 2), year: `20${digits.slice(2)}` };
-  }
-  if (digits.length === 5) {
-    return { month: `0${digits.slice(0, 1)}`, year: digits.slice(1) };
-  }
-  if (digits.length === 6) {
-    return { month: digits.slice(0, 2), year: digits.slice(2) };
-  }
-  return { month: "", year: "" };
-}
-
-export function validateCard(input: CardInput, now = new Date()): string | null {
-  const number = digitsOnly(input.number);
-  if (number.length < 13 || number.length > 19) {
-    return "Enter a valid card number.";
-  }
-  if (!/^\d{3,4}$/.test(input.cvc.trim())) {
-    return "Enter the 3 or 4 digit security code.";
-  }
-  const month = Number(input.expiryMonth);
-  const year = Number(input.expiryYear);
-  if (!Number.isInteger(month) || month < 1 || month > 12) {
-    return "Enter a valid expiry month.";
-  }
-  if (!Number.isInteger(year) || String(input.expiryYear).length !== 4) {
-    return "Enter a valid expiry year.";
-  }
-  const nowYear = now.getUTCFullYear();
-  const nowMonth = now.getUTCMonth() + 1;
-  if (year < nowYear || (year === nowYear && month < nowMonth)) {
-    return "That card has expired.";
-  }
-  return null;
 }
 
 export function validateTraveller(input: TravellerInput): string | null {
@@ -95,4 +47,65 @@ export function buildGuests(
     lastName: traveller.lastName.trim(),
     email: traveller.email.trim(),
   }));
+}
+
+export type CheckoutDraft = {
+  holder: {
+    firstName: string;
+    lastName: string;
+    email: string;
+    phone: string;
+  };
+  guests: Guest[];
+  hotelName: string;
+};
+
+const DRAFT_PREFIX = "travio.checkout.";
+
+export function checkoutDraftKey(planId: string): string {
+  return `${DRAFT_PREFIX}${planId}`;
+}
+
+export function saveCheckoutDraft(planId: string, draft: CheckoutDraft): void {
+  try {
+    sessionStorage.setItem(checkoutDraftKey(planId), JSON.stringify(draft));
+  } catch {
+    // Private mode can refuse storage; the return screen then asks the user to retry.
+  }
+}
+
+export function loadCheckoutDraft(planId: string): CheckoutDraft | null {
+  try {
+    const raw = sessionStorage.getItem(checkoutDraftKey(planId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CheckoutDraft;
+    if (!parsed?.holder?.email || !Array.isArray(parsed.guests) || !parsed.guests.length) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function clearCheckoutDraft(planId: string): void {
+  try {
+    sessionStorage.removeItem(checkoutDraftKey(planId));
+  } catch {
+    // Nothing to clear when storage is unavailable.
+  }
+}
+
+export type CheckoutReturn =
+  | { kind: "return"; sessionId: string }
+  | { kind: "cancel" };
+
+export function checkoutReturn(search: string): CheckoutReturn | null {
+  const params = new URLSearchParams(search);
+  const state = params.get("checkout");
+  if (state === "cancel") return { kind: "cancel" };
+  if (state !== "return") return null;
+  const sessionId = (params.get("session_id") ?? "").trim();
+  if (!sessionId.startsWith("cs_")) return null;
+  return { kind: "return", sessionId };
 }

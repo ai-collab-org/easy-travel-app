@@ -204,51 +204,9 @@ class Guest(ApiModel):
         return value
 
 
-class CardDetails(ApiModel):
-    number: str
-    cvc: str
-    expiry_month: str
-    expiry_year: str
-
-    @field_validator("number")
-    @classmethod
-    def number(cls, value: str) -> str:
-        value = "".join(ch for ch in value if ch.isdigit())
-        if not 13 <= len(value) <= 19:
-            raise ValueError("Enter a valid card number.")
-        return value
-
-    @field_validator("cvc")
-    @classmethod
-    def cvc(cls, value: str) -> str:
-        value = value.strip()
-        if not value.isdigit() or not 3 <= len(value) <= 4:
-            raise ValueError("Enter the 3 or 4 digit security code.")
-        return value
-
-    @field_validator("expiry_month")
-    @classmethod
-    def month(cls, value: str) -> str:
-        value = value.strip().zfill(2)
-        if not value.isdigit() or not 1 <= int(value) <= 12:
-            raise ValueError("Enter a valid expiry month.")
-        return value
-
-    @field_validator("expiry_year")
-    @classmethod
-    def year(cls, value: str) -> str:
-        value = value.strip()
-        if len(value) == 2:
-            value = "20" + value
-        if not value.isdigit() or len(value) != 4:
-            raise ValueError("Enter a valid expiry year.")
-        return value
-
-
-class CreateBookingRequest(ApiModel):
+class CheckoutRequest(ApiModel):
     holder: Holder
     guests: list[Guest]
-    card: CardDetails
 
     @field_validator("guests")
     @classmethod
@@ -261,6 +219,10 @@ class CreateBookingRequest(ApiModel):
         if len(set(numbers)) != len(numbers):
             raise ValueError("Each room needs its own guest entry.")
         return value
+
+
+class CheckoutCompleteRequest(CheckoutRequest):
+    session_id: str = Field(min_length=10, max_length=200)
 
 
 class EmailExportRequest(ApiModel):

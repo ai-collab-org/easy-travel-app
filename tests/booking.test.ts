@@ -2,14 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildGuests,
+  checkoutReturn,
   digitsOnly,
-  splitExpiry,
   validEmail,
-  validateCard,
   validateTraveller,
 } from "../lib/booking.ts";
-
-const now = new Date("2026-06-15T00:00:00Z");
 
 test("email validation", () => {
   assert.equal(validEmail("ame@example.com"), true);
@@ -19,41 +16,16 @@ test("email validation", () => {
   assert.equal(validEmail(""), false);
 });
 
-test("card validation", () => {
-  const good = {
-    number: "4242 4242 4242 4242",
-    cvc: "123",
-    expiryMonth: "12",
-    expiryYear: "2030",
-  };
-  assert.equal(validateCard(good, now), null);
-  assert.equal(
-    validateCard({ ...good, number: "4242" }, now),
-    "Enter a valid card number.",
-  );
-  assert.equal(
-    validateCard({ ...good, cvc: "12" }, now),
-    "Enter the 3 or 4 digit security code.",
-  );
-  assert.equal(
-    validateCard({ ...good, expiryMonth: "13" }, now),
-    "Enter a valid expiry month.",
-  );
-  assert.equal(
-    validateCard({ ...good, expiryYear: "2025" }, now),
-    "That card has expired.",
-  );
-  assert.equal(
-    validateCard({ ...good, expiryYear: "2026", expiryMonth: "5" }, now),
-    "That card has expired.",
-  );
-});
-
-test("expiry parsing accepts MM/YY and MM/YYYY", () => {
-  assert.deepEqual(splitExpiry("12/30"), { month: "12", year: "2030" });
-  assert.deepEqual(splitExpiry("122030"), { month: "12", year: "2030" });
-  assert.deepEqual(splitExpiry("3/30"), { month: "03", year: "2030" });
-  assert.deepEqual(splitExpiry("abc"), { month: "", year: "" });
+test("stripe return is read only from the return and cancel markers", () => {
+  assert.deepEqual(checkoutReturn("?plan=abc&checkout=return&session_id=cs_test_123"), {
+    kind: "return",
+    sessionId: "cs_test_123",
+  });
+  assert.deepEqual(checkoutReturn("?plan=abc&checkout=cancel"), { kind: "cancel" });
+  assert.equal(checkoutReturn("?plan=abc"), null);
+  assert.equal(checkoutReturn("?plan=abc&checkout=return"), null);
+  assert.equal(checkoutReturn("?checkout=return&session_id=not-a-session"), null);
+  assert.equal(checkoutReturn("?checkout=return&session_id="), null);
 });
 
 test("traveller validation requires name, email and phone", () => {

@@ -319,16 +319,21 @@ async def book(
     prebook_id: str,
     holder: dict,
     guests: list[dict],
-    card: dict,
+    card: dict | None = None,
 ) -> dict:
-    """Complete a booking. Sandbox uses ACC_CREDIT_CARD (the sandbox key rejects
-    CREDIT_CARD); live uses CREDIT_CARD with the billingInfo from the card form."""
+    """Complete a booking.
+
+    The customer pays Travio through Stripe; the supplier is paid separately.
+    With the sandbox key the supplier accepts ACC_CREDIT_CARD. A live key needs
+    an agency/virtual card from the supplier agreement, which is not wired yet:
+    callers must not capture the Stripe payment when this raises.
+    """
     if not settings.hotel_api_key:
         raise HTTPException(500, "Hotel API key is not configured.")
     if settings.sandbox:
         payment = {"method": "ACC_CREDIT_CARD"}
         method = "ACC_CREDIT_CARD"
-    else:
+    elif card:
         payment = {
             "method": "CREDIT_CARD",
             "billingInfo": {
@@ -340,6 +345,11 @@ async def book(
             },
         }
         method = "CREDIT_CARD"
+    else:
+        raise HTTPException(
+            500,
+            "Live bookings are not enabled: the supplier must be paid with an agency card. Nothing was charged.",
+        )
     try:
         async with httpx.AsyncClient(timeout=60) as client:
             res = await client.post(

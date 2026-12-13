@@ -5,13 +5,14 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from .config import settings
-from .models import CreateBookingRequest, CreatePlanRequest, EmailExportRequest, HotelOffer, HotelSearchRequest, HotelSnapshot
+from .models import CheckoutCompleteRequest, CheckoutRequest, CreatePlanRequest, EmailExportRequest, HotelOffer, HotelSearchRequest, HotelSnapshot
 from .plan_service import suggest_places, split_occupancies
 from .nuitee import book, hotel_photos, prebook, search_offers
 from .agent import run_agent, run_agent_stream
 from .repo import repo
 from .exports import build_pdf, build_xlsx, filename
 from .emailer import send_email, send_export_email
+from .payments import authorized_payment, cancel, capture, create_checkout
 
 app = FastAPI(title="Travio API", version="1.0.0")
 
@@ -143,21 +144,8 @@ async def select_hotel(plan_id: str, offer: HotelOffer):
     return {"hotel": HotelSnapshot.model_validate(snapshot).model_dump(by_alias=True)}
 
 
-@app.post("/api/v1/plans/{plan_id}/bookings", status_code=201)
-async def create_booking(plan_id: str, req: CreateBookingRequest):
-    row = await repo.get_plan(plan_id)
-    hotel = row.get("hotel") or {}
-    prebook_id = hotel.get("prebookId")
-    if not prebook_id or not hotel.get("verifiedAt"):
-        raise HTTPException(409, "Verify a hotel price before booking.")
-    existing = await repo.confirmed_booking(plan_id, prebook_id)
-    if existing:
-        return {"booking": existing, "emailSent": False}
-    holder = req.holder.model_dump(by_alias=True)
-    guests = [guest.model_dump(by_alias=True) for guest in req.guests]
-    card = req.card.model_dump(by_alias=True)
-    result = await book(prebook_id, holder, guests, card)
-    doc = {
+def _booking_doc(plan_id, row, hotel, prebook_id, holder, guests, result):
+    return {
         "plan_id": plan_id,
         "prebook_id": prebook_id,
         "booking_id": result["bookingId"],
@@ -170,31 +158,86 @@ async def create_booking(plan_id: str, req: CreateBookingRequest):
         "price": result.get("price") or hotel.get("prebookTotal"),
         "holder": holder,
         "guests": guests,
-        "payment_method": result.get("method"),
+        "payment_method": "stripe_checkout",
     }
-    saved = await repo.insert_booking(doc)
+
+
+async def _email_booking(row, hotel, saved, holder):
+    nights = hotel.get("nights")
+    lines = [
+        f"Your booking at {saved.get('hotel_name') or hotel.get('name') or 'your hotel'} is confirmed.",
+        "",
+        f"Booking reference: {saved.get('booking_id')}",
+        f"Status: {saved.get('status')}",
+        f"Check-in: {saved.get('checkin')}"
+        + (f" · Check-out: {saved.get('checkout')}" if saved.get("checkout") else ""),
+    ]
+    if nights:
+        lines.append(f"Nights: {nights}")
+    if saved.get("price"):
+        lines.append(f"Total: {saved.get('price')} {saved.get('currency') or ''}".rstrip())
+    lines.append(f"Guest: {holder.get('firstName', '')} {holder.get('lastName', '')}".rstrip())
+    lines += ["", "This is a Travio sandbox booking made with a test card. No real charge was made." if settings.sandbox else "", "Travio"]
+    await send_email(
+        holder.get("email", ""),
+        f"Your Travio booking — {saved.get('booking_id')}",
+        "\n".join(line for line in lines if line is not None),
+    )
+
+
+async def _verified_hotel(plan_id: str):
+    row = await repo.get_plan(plan_id)
+    hotel = row.get("hotel") or {}
+    prebook_id = hotel.get("prebookId")
+    if not prebook_id or not hotel.get("verifiedAt"):
+        raise HTTPException(409, "Verify a hotel price before paying.")
+    price = hotel.get("prebookTotal") or hotel.get("total")
+    currency = hotel.get("currency")
+    if not isinstance(price, (int, float)) or price <= 0 or not currency:
+        raise HTTPException(409, "The verified hotel price is incomplete.")
+    return row, hotel, prebook_id, float(price), str(currency)
+
+
+@app.post("/api/v1/plans/{plan_id}/checkout")
+async def start_checkout(plan_id: str, req: CheckoutRequest):
+    row, hotel, prebook_id, price, currency = await _verified_hotel(plan_id)
+    existing = await repo.confirmed_booking(plan_id, prebook_id)
+    if existing:
+        raise HTTPException(409, "This hotel offer is already booked on this plan.")
+    session = await create_checkout(
+        plan_id, prebook_id, hotel.get("name") or "", price, currency
+    )
+    return {
+        "url": session["url"],
+        "sessionId": session["sessionId"],
+        "amount": price,
+        "currency": currency,
+    }
+
+
+@app.post("/api/v1/plans/{plan_id}/checkout/complete", status_code=201)
+async def complete_checkout(plan_id: str, req: CheckoutCompleteRequest):
+    row, hotel, prebook_id, price, currency = await _verified_hotel(plan_id)
+    existing = await repo.confirmed_booking(plan_id, prebook_id)
+    if existing:
+        return {"booking": existing, "emailSent": False}
+    holder = req.holder.model_dump(by_alias=True)
+    guests = [guest.model_dump(by_alias=True) for guest in req.guests]
+    payment = await authorized_payment(
+        req.session_id, plan_id, prebook_id, price, currency
+    )
+    try:
+        result = await book(prebook_id, holder, guests)
+    except HTTPException:
+        await cancel(payment["paymentIntentId"])
+        raise
+    saved = await repo.insert_booking(
+        _booking_doc(plan_id, row, hotel, prebook_id, holder, guests, result)
+    )
+    await capture(payment["paymentIntentId"])
     email_sent = False
     try:
-        nights = hotel.get("nights")
-        lines = [
-            f"Your booking at {saved.get('hotel_name') or hotel.get('name') or 'your hotel'} is confirmed.",
-            "",
-            f"Booking reference: {saved.get('booking_id')}",
-            f"Status: {saved.get('status')}",
-            f"Check-in: {saved.get('checkin')}"
-            + (f" · Check-out: {saved.get('checkout')}" if saved.get("checkout") else ""),
-        ]
-        if nights:
-            lines.append(f"Nights: {nights}")
-        if saved.get("price"):
-            lines.append(f"Total: {saved.get('price')} {saved.get('currency') or ''}".rstrip())
-        lines.append(f"Guest: {holder.get('firstName', '')} {holder.get('lastName', '')}".rstrip())
-        lines += ["", "This is a Travio sandbox booking made with a test card. No real charge was made." if settings.sandbox else "", "Travio"]
-        await send_email(
-            holder.get("email", ""),
-            f"Your Travio booking — {saved.get('booking_id')}",
-            "\n".join(line for line in lines if line is not None),
-        )
+        await _email_booking(row, hotel, saved, holder)
         email_sent = True
     except Exception:
         email_sent = False

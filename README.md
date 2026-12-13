@@ -88,6 +88,8 @@ cp .env.example .env
 | `HOTEL_API_KEY` | Yes* | — | LiteAPI/Nuitee key; sandbox keys start with `sand_` |
 | `HOTEL_API_BASE_URL` | No | `https://api.liteapi.travel/v3.0` | Hotel supplier base URL |
 | `INTERNAL_API_TOKEN` | Yes | — | Shared secret between Next.js and FastAPI. **Must match the frontend value.** |
+| `STRIPE_SECRET_KEY` | Yes* | `sk_test_…` | Stripe key used for Checkout sessions and captures (*needed for payment/booking) |
+| `APP_BASE_URL` | No | `http://localhost:3001` | Public app URL Stripe returns to after payment |
 | `CORS_ORIGINS` | No | `http://localhost:3001` | Only used if a browser calls FastAPI directly |
 
 \* Required for plan generation / hotel search respectively. The server boots
@@ -161,6 +163,8 @@ Open <http://localhost:3001>. Next.js proxies browser requests:
 | `/api/backend/places?q=Paris` | `GET {PYTHON_API_URL}/api/v1/places?q=Paris` |
 | `/api/backend/plans` | `GET/POST {PYTHON_API_URL}/api/v1/plans` |
 | `/api/backend/hotels/search` | `POST {PYTHON_API_URL}/api/v1/hotels/search` |
+| `/api/backend/plans/{id}/checkout` | `POST {PYTHON_API_URL}/api/v1/plans/{id}/checkout` (Stripe session) |
+| `/api/backend/plans/{id}/checkout/complete` | `POST .../checkout/complete` (verify → book → capture) |
 | `/api/backend/plans/{id}/exports/xlsx` | `GET .../exports/xlsx` (download streamed back) |
 
 ---
