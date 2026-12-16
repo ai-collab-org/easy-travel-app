@@ -29,3 +29,4 @@ Deployment:
 - Verified assets -> GET /logo.png, /work-1.jpg, /me.jpg, /assets/index-CNg6QE4Y.js, /assets/index-IUw8-WWI.css -> all HTTP 200
 - Confirmed main untouched -> `git ls-remote origin refs/heads/main` -> 2115959deef9f182e1f61bddab83e9ef90fe1aa4 (unchanged)
 - Confirmed travio-app-steel untouched -> `curl -o /dev/null -w "%{http_code}" https://travio-app-steel.vercel.app/` -> HTTP 200 (no deploy made to travio-app project)
+- Fixed the Problem headline running words together ("vacationshouldbeaboutthe"): the split word spans had no whitespace between them. Added a literal space between words in src/components/Problem.tsx; `/tmp/pwtest/check.mjs` now reads innerText "Your next vacation should be about the journey, not the planning." with no page horizontal overflow (scrollWidth 375 = clientWidth 375 at 375px)

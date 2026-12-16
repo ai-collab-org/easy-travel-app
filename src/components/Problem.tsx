@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react"
+import { Fragment, useEffect, useRef } from "react"
 import { useReducedMotion } from "motion/react"
 import Grain from "./Grain"
 import { PROBLEM_SENTENCE, PROBLEM_TEXT } from "../data"
@@ -53,15 +53,17 @@ export default function Problem() {
       <div className="container">
         <h2 className="section-title problem-title">
           {words.map((w, i) => (
-            <span
-              key={i}
-              className="problem-word"
-              ref={(el) => {
-                wordRefs.current[i] = el
-              }}
-            >
-              {w}
-            </span>
+            <Fragment key={i}>
+              <span
+                className="problem-word"
+                ref={(el) => {
+                  wordRefs.current[i] = el
+                }}
+              >
+                {w}
+              </span>
+              {i < words.length - 1 ? " " : null}
+            </Fragment>
           ))}
         </h2>
         <p className="section-sub problem-text">{PROBLEM_TEXT}</p>
