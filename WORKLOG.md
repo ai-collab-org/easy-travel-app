@@ -21,3 +21,11 @@ Contrast ratios (WCAG):
 - Ink #12263A on Signal Amber #E8A33D: 7.14:1
 - Warm Cream #F6F0E6 on Signal Amber #E8A33D: 1.9:1 (fails; amber blocks use Ink text)
 - Deep Slate #1C2B36 on Warm Cream #F6F0E6: 12.79:1
+
+Deployment:
+- Committed all website changes on branch kilo/build-travio-website-2 (not main) and pushed to origin -> `git push -u origin kilo/build-travio-website-2` -> "[new branch] kilo/build-travio-website-2 -> kilo/build-travio-website-2"
+- Deployed to a NEW Vercel project `travio-website` -> `vercel deploy --prod --yes --project travio-website --create-if-missing --logs` -> "Deployment travio-website-qxe4qc125-prasenjitsarkar1005-4787.vercel.app ready. Production URL: https://travio-website-pi.vercel.app"
+- Verified live page -> `curl -sS -o /tmp/travio-live.html -w "HTTP %{http_code}\n" https://travio-website-pi.vercel.app/` -> "HTTP 200", title "Travio — Your personal AI-powered travel assistant"
+- Verified assets -> GET /logo.png, /work-1.jpg, /me.jpg, /assets/index-CNg6QE4Y.js, /assets/index-IUw8-WWI.css -> all HTTP 200
+- Confirmed main untouched -> `git ls-remote origin refs/heads/main` -> 2115959deef9f182e1f61bddab83e9ef90fe1aa4 (unchanged)
+- Confirmed travio-app-steel untouched -> `curl -o /dev/null -w "%{http_code}" https://travio-app-steel.vercel.app/` -> HTTP 200 (no deploy made to travio-app project)

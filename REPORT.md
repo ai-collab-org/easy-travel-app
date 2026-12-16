@@ -56,3 +56,11 @@ Typecheck: DONE
 - The images were already present in /Users/prasenjitsarkar/Home/work/projects/AI-Travel-Assistant/assets; they were copied into public/ under the exact required names.
 - The pinned features section only slides because of the scroll progress formula in src/components/Features.tsx; if it misbehaves, re-check `section.offsetTop` and `section.offsetHeight`.
 - Reduced motion is handled both in JS (useReducedMotion branches) and via a CSS media query fallback.
+
+## Deployment (new Vercel project)
+- Part: live on a new Vercel project -> DONE
+  evidence: `vercel deploy --prod --yes --project travio-website --create-if-missing --logs` -> "Production URL: https://travio-website-pi.vercel.app"; `curl ... https://travio-website-pi.vercel.app/` -> "HTTP 200"
+- Part: main branch and travio-app-steel untouched -> DONE
+  evidence: `git ls-remote origin refs/heads/main` -> 2115959deef9f182e1f61bddab83e9ef90fe1aa4; `curl -o /dev/null -w "%{http_code}" https://travio-app-steel.vercel.app/` -> HTTP 200 (no deploy to travio-app)
+- New live URL: https://travio-website-pi.vercel.app
+- Branch: kilo/build-travio-website-2 pushed to origin (no PR opened, main not modified)
