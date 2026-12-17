@@ -42,7 +42,7 @@ export const FEATURE_CARDS: FeatureCard[] = [
     today: "Your travel ideas, preferences and itinerary details can end up scattered across different places.",
     withTravio: "Use an intelligent travel assistant to organise your vacation plans.",
     image: "/work-2.jpg",
-    alt: "Trip planning interface imagery for the plan your trip feature",
+    alt: "Man planning a trip on his laptop in a bright office",
   },
   {
     number: "03",
