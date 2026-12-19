@@ -601,3 +601,17 @@ No source-code failure was found in the build or test suites. The live hotel sea
 ## What I would tell the next person
 
 The local app is running and its frontend/backend checks pass. Add `HOTEL_API_KEY` to `backend/.env`, restart FastAPI, then search/select a hotel to verify route generation and the Google Maps/KML controls in the browser.
+
+## Status per part — 19 Dec 2026 live location search fix
+
+- Location search on main: DONE. Root cause: the deployed API used Photon only, and Photon was unreachable from the hosted backend, returning HTTP 502 `Location search is unavailable.` Added an OSM Nominatim fallback (1 req/s throttle, same filtering/cache) in `backend/app/services/routing.py`, plus `NOMINATIM_BASE_URL` in `config.py`/`.env.example`/`backend/README.md`.
+- Evidence: local patched backend with unreachable Photon (`PHOTON_BASE_URL=http://127.0.0.1:9`) served `GET /api/v1/route-locations?q=sil&airportOnly=false&destination=Kolkata` with HTTP 200 and 8 results. `backend pytest -q` -> 26 passed, 2 pre-existing OSRM-mock failures unchanged from baseline.
+- Live: `GET https://travio-app-steel.vercel.app/api/backend/route-locations?q=sil&airportOnly=false&destination=Kolkata` -> HTTP 200 with 8 results. Playwright on the live page selected Kolkata, typed `sil` into Starting location -> 8 suggestion options, `Location search is unavailable.` error count `0`.
+
+## Claims ledger (19 Dec 2026)
+
+- Fix commit pushed to `main`: `3b423db Fall back to Nominatim when Photon location search is unavailable`.
+- Live endpoint fixed: curl returned HTTP 200 with `{"results":[...]}` (8 entries).
+- Live UI fixed: Playwright returned `status: 200`, `placeOptions: 2`, `startOptionCount: 8`, `unavailableError: 0`.
+- Backend tests: `.venv/bin/python -m pytest -q` -> `26 passed, 2 failed`; the two failures are the pre-existing OSRM mock tests present before this change.
+- Current workspace changes were preserved on branch `feature/multi-hotel-search` at commit `b6246d9` before switching to `main`.
