@@ -1,10 +1,12 @@
 import { WEATHER_MISSING, type Day, type RoutePoint } from "@/lib/plan";
+import type { HotelSnapshot } from "@/lib/hotel";
 import { countryName, interestLabel } from "@/lib/options";
 import { formatMoney } from "@/lib/money";
 import type { PlanRow } from "@/lib/screen";
 import { googleMapsDirectionsUrls } from "@/lib/maps";
 import HotelSection from "@/components/HotelSection";
 import DownloadButtons from "@/components/DownloadButtons";
+import PlanChat from "@/components/PlanChat";
 
 const WMO: Record<number, string> = {
   0: "Clear",
@@ -101,11 +103,26 @@ function travellerText(row: PlanRow): string {
   }`;
 }
 
-export default function PlanView({ row }: { row: PlanRow }) {
+export default function PlanView({
+  row,
+  onPlanRefined,
+}: {
+  row: PlanRow;
+  onPlanRefined?: (row: PlanRow) => void;
+}) {
   const firstNull = row.plan.days.findIndex((d) => d.weather === null);
+  const selectedHotels = row.hotels ?? (row.hotel ? [row.hotel] : []);
+  const hotelById = new Map<string, HotelSnapshot>();
+  for (const hotel of selectedHotels) {
+    if (hotel.offerId) hotelById.set(hotel.offerId, hotel);
+    if (hotel.hotelId) hotelById.set(hotel.hotelId, hotel);
+  }
   const boundary = firstNull > 0 ? row.plan.days[firstNull - 1].date : null;
   const interests = row.preferences?.interests ?? [];
   const pace = row.preferences?.pace;
+  const lastUserMessage = [...(row.chat ?? [])]
+    .reverse()
+    .find((entry) => entry.role === "user")?.text;
   // Supplier IDs stay on the server; the client only needs public facts.
   const clientRow = row.hotel
     ? {
@@ -120,6 +137,12 @@ export default function PlanView({ row }: { row: PlanRow }) {
         <p className="agent-partial-banner" role="status">
           Research stopped at the tool limit. This partial plan keeps what was
           gathered; run it again to complete the research.
+        </p>
+      ) : null}
+      {lastUserMessage ? (
+        <p className="plan-refined-banner" role="status">
+          <strong>Updated from plan chat</strong> — “{lastUserMessage}”. This
+          is a new plan version; the previous version stays in the plan list.
         </p>
       ) : null}
       <div className="plan-layout">
@@ -176,6 +199,12 @@ export default function PlanView({ row }: { row: PlanRow }) {
             </div>
 
             <div className="day-body">
+              {day.hotelId ? (
+                <p className="day-hotel">
+                  Stay at{" "}
+                  {hotelById.get(day.hotelId)?.name ?? "the assigned hotel"}
+                </p>
+              ) : null}
               {boundary && i === firstNull ? (
                 <p className="weather-boundary">
                   Live weather stops after {prettyDate(boundary, true)}. The rest
@@ -191,8 +220,8 @@ export default function PlanView({ row }: { row: PlanRow }) {
                 <div>
                   <h3 className="label">Meals</h3>
                   <ul className="meals">
-                    {day.meals.map((meal) => (
-                      <li key={meal}>{meal}</li>
+                    {day.meals.map((meal, mealIndex) => (
+                      <li key={`${meal}-${mealIndex}`}>{meal}</li>
                     ))}
                   </ul>
                 </div>
@@ -284,6 +313,12 @@ export default function PlanView({ row }: { row: PlanRow }) {
           </ul>
         </details>
       ) : null}
+
+      <PlanChat
+        key={`chat-${row.id}`}
+        row={row}
+        onRefined={onPlanRefined}
+      />
 
       <div className="plan-labels">
         <p>

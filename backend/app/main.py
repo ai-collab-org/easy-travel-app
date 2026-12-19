@@ -1,21 +1,22 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-import math
 from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
-from pydantic import ValidationError
 from .config import settings
-from .models import CheckoutCompleteRequest, CheckoutRequest, CreatePlanRequest, EmailExportRequest, HotelOffer, HotelSearchRequest, HotelSnapshot, Plan, RouteLocation
+from .models import CheckoutCompleteRequest, CheckoutRequest, CreatePlanRequest, EmailExportRequest, HotelOffer, HotelSearchRequest, HotelSnapshot, RefineRequest
 from .plan_service import suggest_places, split_occupancies
 from .nuitee import book, hotel_coordinates, hotel_photos, prebook, search_offers
 from .agent import run_agent, run_agent_stream
+from .hotels import selected_hotels, validate_hotel_assignment
+from .refine import refine_plan
 from .repo import repo
 from .exports import build_pdf, build_xlsx, filename
 from .emailer import send_email, send_export_email
 from .payments import authorized_payment, cancel, capture, create_checkout, public_base_url
-from .services.routing import route_location_suggestions, route_plan
+from .services.apply_routes import apply_hotel_routes
+from .services.routing import route_location_suggestions
 
 app = FastAPI(title="Travio API", version="1.0.0")
 
@@ -115,6 +116,11 @@ async def create(req: CreatePlanRequest):
     return {"id": row["id"], "plan": row}
 
 
+@app.post("/api/v1/plans/{plan_id}/refine")
+async def refine(plan_id: str, req: RefineRequest):
+    return await refine_plan(plan_id, req)
+
+
 @app.post("/api/v1/hotels/search")
 async def hotels(req: HotelSearchRequest):
     occupancies, summary = split_occupancies(req.adults, req.children_ages, req.rooms)
@@ -144,6 +150,7 @@ async def photos(hotel_id: str):
 @app.post("/api/v1/plans/{plan_id}/hotel")
 async def select_hotel(plan_id: str, offer: HotelOffer):
     row = await repo.get_plan(plan_id)
+    validate_hotel_assignment(row)
     _, summary = split_occupancies(
         int(row.get("adults") or 0),
         list(row.get("children_ages") or []),
@@ -191,60 +198,25 @@ async def select_hotel(plan_id: str, offer: HotelOffer):
             "guestSummary": " · ".join(summary),
         }
     )
-    await repo.update_hotel(plan_id, snapshot)
-    preferences = row.get("preferences") or {}
-    plan = Plan.model_validate(row.get("plan") or {})
-    start_location = preferences.get("startLocation")
-    commute_mode = preferences.get("commuteMode")
-    try:
-        origin = RouteLocation.model_validate(start_location)
-    except (ValidationError, TypeError):
-        origin = None
-
-    if origin is None or commute_mode not in ("car", "fly_then_rent"):
-        for day in plan.days:
-            day.route_status = "unavailable"
-            day.route_message = "Starting location is missing. Create a new plan with a selected starting place."
-            day.route_points = []
-            day.route_url = None
-    elif commute_mode == "fly_then_rent" and not origin.is_airport:
-        for day in plan.days:
-            day.route_status = "unavailable"
-            day.route_message = "Choose an arrival airport to route a fly-then-rent trip."
-            day.route_points = []
-            day.route_url = None
+    hotels = selected_hotels(row)
+    for index, existing in enumerate(hotels):
+        if (existing.get("offerId") or existing.get("offer_id")) == offer.offer_id:
+            hotels[index] = snapshot
+            break
     else:
-        try:
-            destination = (float(row["lat"]), float(row["lon"]))
-        except (KeyError, TypeError, ValueError):
-            destination = None
-        if destination and (
-            not math.isfinite(destination[0])
-            or not math.isfinite(destination[1])
-            or not -90 <= destination[0] <= 90
-            or not -180 <= destination[1] <= 180
-        ):
-            destination = None
-        if destination is None:
-            for day in plan.days:
-                day.route_status = "unavailable"
-                day.route_message = "Destination coordinates are unavailable."
-                day.route_points = []
-                day.route_url = None
-        else:
-            await route_plan(
-                plan,
-                origin=origin,
-                commute_mode=commute_mode,
-                destination=destination,
-                destination_name=str(row.get("place") or ""),
-                destination_country=row.get("country"),
-                hotel=HotelOffer.model_validate(snapshot),
-            )
-
+        hotels = list(hotels) + [snapshot]
+    row["hotels"] = hotels
+    row["hotel"] = hotels[0]
+    validate_hotel_assignment(row)
+    await repo.update_hotels(plan_id, hotels)
+    await repo.update_hotel(plan_id, row["hotel"])
+    plan = await apply_hotel_routes(row, snapshot)
     await repo.update_plan(plan_id, plan.model_dump(by_alias=True))
     return {
-        "hotel": HotelSnapshot.model_validate(snapshot).model_dump(by_alias=True),
+        "hotel": HotelSnapshot.model_validate(row["hotel"]).model_dump(by_alias=True),
+        "hotels": [
+            HotelSnapshot.model_validate(h).model_dump(by_alias=True) for h in hotels
+        ],
         "plan": plan.model_dump(by_alias=True),
     }
 

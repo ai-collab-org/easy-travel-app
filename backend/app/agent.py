@@ -58,12 +58,13 @@ TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "search_hotels",
-            "description": "Search live hotels for this trip. Returns real offers with hotelId, name, rating, room and per-night price in the trip currency.",
+            "description": "Search live hotels for this trip. Returns real offers with hotelId, name, rating, room and per-night price in the trip currency. With an optional place, search that place instead of the destination.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "start": {"type": "string", "description": "YYYY-MM-DD"},
                     "end": {"type": "string", "description": "YYYY-MM-DD"},
+                    "place": {"type": "string", "description": "Optional extra place name to search (e.g. Sliguri)."},
                 },
                 "required": ["start", "end"],
                 "additionalProperties": False,
@@ -83,10 +84,11 @@ Policy:
 - Stop calling tools when you have enough research.
 
 When you are ready, reply with JSON only, no markdown, matching:
-{"summary":string,"days":[{"date":"YYYY-MM-DD","weather":{"tmax":number,"tmin":number,"code":number,"precip":number|null}|null,"meals":string[],"travelTime":string,"cost":number,"sightseeing":string,"stops":[{"name":string,"kind":"restaurant"|"attraction"}]}],"recommendedHotelId":string|null}
+{"summary":string,"days":[{"date":"YYYY-MM-DD","weather":{"tmax":number,"tmin":number,"code":number,"precip":number|null}|null,"meals":string[],"travelTime":string,"cost":number,"sightseeing":string,"stops":[{"name":string,"kind":"restaurant"|"attraction"}],"hotelId":string|null}]}
 
 Rules for the final plan:
 - Exactly one day per date in the trip, in order.
+- A day may carry an optional hotelId (the offerId or hotelId of a hotel returned by search_hotels for any searched place). A day references at most one hotel.
 - cost is one estimate per person per day in the trip currency, meals and local transport only, excluding the hotel.
 - meals: 2 short suggestions, no prices. travelTime: one short string. sightseeing: 2–3 sentences of suggestions, no prices or opening-time claims.
 - stops: up to 5 real restaurant or attraction names that fit that day's sightseeing, each tagged with its kind. Do not invent addresses or coordinates; the app will verify each name using a map provider.
@@ -140,7 +142,7 @@ async def _model_request(messages: list[dict], tools: list[dict] | None) -> dict
 
 def _form_brief(req: CreatePlanRequest) -> str:
     interests = ", ".join(req.interests) if req.interests else "none specified"
-    return (
+    text = (
         f"Destination: {req.place.name}"
         f"{', ' + req.place.country if req.place.country else ''}\n"
         f"Dates: {req.start} to {req.end}\n"
@@ -150,6 +152,11 @@ def _form_brief(req: CreatePlanRequest) -> str:
         f"{req.budget_min if req.budget_min is not None else 'any'}–"
         f"{req.budget_max if req.budget_max is not None else 'any'}"
     )
+    if req.refinement:
+        text += f"\nRefinement instruction: {req.refinement}"
+    if req.refinement_context:
+        text += "\nCurrent plan context (the plan before this refinement):\n" + req.refinement_context
+    return text
 
 
 async def run_agent(req: CreatePlanRequest, emit: Emit = _noop) -> dict:
@@ -231,11 +238,19 @@ async def run_agent(req: CreatePlanRequest, emit: Emit = _noop) -> dict:
                 return {"ok": False, "error": "The hotel search limit has been reached."}, "hotel limit"
             if args.get("start") != req.start or args.get("end") != req.end:
                 return {"ok": False, "error": "Use the trip's exact start and end dates."}, "invalid dates"
-            if not req.place.place_id:
+            search_place = args.get("place")
+            if search_place:
+                matches = await search_places(str(search_place))
+                if not matches:
+                    return {"ok": False, "error": f"Could not find that place: {search_place}"}, "place not found"
+                place_id = matches[0].get("placeId") or ""
+            else:
+                place_id = req.place.place_id
+            if not place_id:
                 return {"ok": False, "error": "No live hotel placeId is available for this destination."}, "no placeId"
             occupancies, _ = split_occupancies(req.adults, req.children_ages, req.rooms)
             found = await search_offers(
-                req.place.place_id,
+                place_id,
                 req.start,
                 req.end,
                 occupancies,
@@ -244,7 +259,12 @@ async def run_agent(req: CreatePlanRequest, emit: Emit = _noop) -> dict:
                 req.currency,
             )
             hotel_searches += 1
-            offers = [offer.model_dump(by_alias=True) for offer in found]
+            existing_ids = {o.get("offerId") for o in offers if isinstance(o, dict)}
+            for offer in found:
+                dumped = offer.model_dump(by_alias=True)
+                if dumped.get("offerId") not in existing_ids:
+                    offers.append(dumped)
+                    existing_ids.add(dumped["offerId"])
             public = [
                 {
                     "hotelId": offer["hotelId"],
@@ -263,8 +283,14 @@ async def run_agent(req: CreatePlanRequest, emit: Emit = _noop) -> dict:
         return {"ok": False, "error": "Unknown tool."}, "unknown tool"
 
     await emit({"type": "run_started", "message": "Research started"})
+    system_prompt = SYSTEM_PROMPT
+    if req.refinement:
+        system_prompt = system_prompt.replace(
+            "- The destination, dates, travellers, rooms, currency and budget are locked by the app. Never change them.",
+            "- The destination is locked by the app. The dates, travellers, rooms, currency and budget are as given in the brief. The traveller's refinement instruction is authoritative for the itinerary content for this trip.",
+        )
     messages = [
-        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "system", "content": system_prompt},
         {"role": "user", "content": f"Research this trip, then write the final JSON plan.\n\n{_form_brief(req)}"},
     ]
 
@@ -419,6 +445,7 @@ async def run_agent(req: CreatePlanRequest, emit: Emit = _noop) -> dict:
         "budget_min": req.budget_min,
         "budget_max": req.budget_max,
         "hotel": None,
+        "hotels": [],
         "hotel_offers": offers if offers else None,
         "recommended_hotel_id": recommended,
         "agent_status": "partial" if partial else "complete",
@@ -426,6 +453,9 @@ async def run_agent(req: CreatePlanRequest, emit: Emit = _noop) -> dict:
         "source": "model",
         "plan": plan.model_dump(by_alias=True),
     }
+    from .hotels import validate_hotel_assignment
+
+    validate_hotel_assignment(doc)
     row = await repo.insert_plan(doc)
     if partial:
         await emit({"type": "partial_plan", "plan": row, "message": "Research stopped at the tool limit."})

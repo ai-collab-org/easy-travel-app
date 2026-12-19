@@ -17,6 +17,12 @@ export type AgentTraceEntry = {
   durationMs?: number;
 };
 
+export type ChatEntry = {
+  role: "user" | "assistant";
+  text: string;
+  planId?: string;
+};
+
 export type PlanRow = {
   id: string;
   created_at: string;
@@ -45,6 +51,8 @@ export type PlanRow = {
   agent_status: "complete" | "partial" | "failed";
   agent_trace: AgentTraceEntry[];
   hotel: HotelSnapshot | null;
+  hotels?: HotelSnapshot[] | null;
+  chat?: ChatEntry[] | null;
 };
 
 export type ScreenState =
@@ -62,4 +70,15 @@ export function resolveScreen(
   if (error) return { kind: "supabase-error", message: error };
   if (rows.length === 0) return { kind: "empty" };
   return { kind: "ready", rows };
+}
+
+export function earliestPlansPerPlace(rows: PlanRow[]): PlanRow[] {
+  const earliest = new Map<string, PlanRow>();
+  for (const row of rows) {
+    const current = earliest.get(row.place);
+    if (!current || (row.created_at ?? "") < (current.created_at ?? "")) {
+      earliest.set(row.place, row);
+    }
+  }
+  return [...earliest.values()];
 }

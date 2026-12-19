@@ -51,6 +51,17 @@ class CreatePlanRequest(ApiModel):
     currency: Currency = "USD"
     budget_min: float | None = None
     budget_max: float | None = None
+    refinement: str | None = None
+    refinement_context: str | None = None
+
+    @field_validator("refinement")
+    @classmethod
+    def refinement_length(cls, value):
+        if value is not None:
+            value = value.strip()
+            if not value or len(value) > 500:
+                raise ValueError("The refinement message must be 1 to 500 characters.")
+        return value
 
     @field_validator("children_ages")
     @classmethod
@@ -96,6 +107,20 @@ class CreatePlanRequest(ApiModel):
         return self
 
 
+class RefineOverrides(ApiModel):
+    start: str | None = None
+    end: str | None = None
+    pace: Pace | None = None
+    interests: list[str] | None = None
+    currency: Currency | None = None
+
+
+class RefineRequest(ApiModel):
+    plan_id: str | None = None
+    message: str = Field(min_length=1, max_length=500)
+    overrides: RefineOverrides | None = None
+
+
 class HotelSearchRequest(ApiModel):
     place_id: str
     start: str
@@ -135,6 +160,7 @@ class Day(ApiModel):
     cost: float = Field(gt=0)
     sightseeing: str
     stops: list[ItineraryStop] = Field(default_factory=list)
+    hotel_id: str | None = None
     commute_type: str | None = None
     actual_travel_time: int | None = None
     route_geometry: list | None = None

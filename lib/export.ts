@@ -3,7 +3,7 @@ import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf
 import { WEATHER_MISSING } from "./plan.ts";
 import type { PlanRow } from "./screen.ts";
 import { countryName, interestLabel } from "./options.ts";
-import { isAllowedPhotoUrl } from "./hotel.ts";
+import { isAllowedPhotoUrl, type HotelSnapshot } from "./hotel.ts";
 import { amountLabel, isCurrency } from "./money.ts";
 
 const WMO: Record<number, string> = {
@@ -64,9 +64,7 @@ function travellers(row: PlanRow): string {
   }`;
 }
 
-function hotelLines(row: PlanRow): string[] {
-  const hotel = row.hotel;
-  if (!hotel) return ["No hotel selected yet. Search live hotels in the app."];
+function hotelLinesFor(hotel: HotelSnapshot, travellerText: string): string[] {
   const verified = hotel.verifiedAt
     ? `Price verified with the hotel at ${new Date(hotel.verifiedAt)
         .toISOString()
@@ -93,7 +91,7 @@ function hotelLines(row: PlanRow): string[] {
       hotel.rating ? ` · ${hotel.rating}/10` : ""
     }`,
     hotel.address || "Address not supplied",
-    `Room: ${hotel.roomName} · ${travellers(row)}`,
+    `Room: ${hotel.roomName} · ${travellerText}`,
     `Price: ${amountLabel(hotel.total, hotel.currency, 2)} total for ${
       hotel.nights
     } ${hotel.nights === 1 ? "night" : "nights"} · about ${amountLabel(
@@ -104,6 +102,14 @@ function hotelLines(row: PlanRow): string[] {
     taxes || "Taxes and fees as returned by the hotel supplier.",
     verified,
   ];
+}
+
+function hotelLines(row: PlanRow): string[] {
+  const hotels = row.hotels ?? (row.hotel ? [row.hotel] : []);
+  if (!hotels.length) {
+    return ["No hotel selected yet. Search live hotels in the app."];
+  }
+  return hotels.flatMap((hotel) => hotelLinesFor(hotel, travellers(row)));
 }
 
 const SANDBOX =

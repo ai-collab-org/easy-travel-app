@@ -287,3 +287,51 @@ async def test_osrm_failure_keeps_route_unavailable_without_synthetic_times(monk
     assert day.route_duration_seconds is None
     assert day.route_distance_meters is None
     assert day.route_url is None
+
+
+@pytest.mark.asyncio
+async def test_location_search_falls_back_to_nominatim_when_photon_fails(monkeypatch):
+    monkeypatch.setattr(settings, "photon_base_url", "https://photon.test")
+    monkeypatch.setattr(settings, "nominatim_base_url", "https://nominatim.test")
+    routing.location_cache.clear()
+    with respx.mock() as mock:
+        mock.get("https://photon.test/api/").mock(
+            side_effect=httpx.ConnectError("refused")
+        )
+        mock.get("https://nominatim.test/search").mock(
+            return_value=httpx.Response(
+                200,
+                json=[
+                    {
+                        "name": "Kolkata",
+                        "lat": "22.5726",
+                        "lon": "88.3639",
+                        "category": "place",
+                        "type": "city",
+                        "address": {
+                            "city": "Kolkata",
+                            "state": "West Bengal",
+                            "country": "India",
+                        },
+                    },
+                    {
+                        "name": "Kolkata Airport",
+                        "lat": "22.6547",
+                        "lon": "88.4467",
+                        "category": "aeroway",
+                        "type": "aerodrome",
+                        "address": {
+                            "city": "Kolkata",
+                            "state": "West Bengal",
+                            "country": "India",
+                        },
+                    },
+                ],
+            )
+        )
+        results = await routing.search_locations("Ko")
+        airports = await routing.search_locations("Ko", airport_only=True, near=(22.57, 88.36))
+    assert [item.name for item in results] == ["Kolkata", "Kolkata Airport"]
+    assert results[0].address == "Kolkata, West Bengal, India"
+    assert results[1].is_airport is True
+    assert [item.name for item in airports] == ["Kolkata Airport"]

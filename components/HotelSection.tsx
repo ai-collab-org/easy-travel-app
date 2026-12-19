@@ -73,7 +73,7 @@ function HotelPhoto({ src, alt }: { src: string | null; alt: string }) {
 
 export default function HotelSection({ row }: { row: PlanRow }) {
   const router = useRouter();
-  const [offers, setOffers] = useState<HotelOffer[]>(row.hotel_offers ?? []);
+  const [offers, setOffers] = useState<HotelOffer[]>([]);
   const [open, setOpen] = useState(!row.hotel);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
@@ -213,15 +213,13 @@ export default function HotelSection({ row }: { row: PlanRow }) {
 
   useEffect(() => {
     setOpen(!row.hotel);
-    setOffers(row.hotel_offers ?? []);
-    setSearched(row.hotel_offers !== null);
+    setOffers([]);
+    setSearched(false);
     setShowAll(false);
     if (!row.hotel && !row.place_id) {
       setError(
         "Live hotels are unavailable for this plan. Pick the destination again and generate a new plan.",
       );
-    } else if (!row.hotel && row.place_id && row.hotel_offers === null) {
-      void search();
     }
     // Run once per plan id.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -264,7 +262,8 @@ export default function HotelSection({ row }: { row: PlanRow }) {
     }
   }
 
-  const selected = row.hotel;
+  const selectedList = row.hotels ?? (row.hotel ? [row.hotel] : []);
+  const selected = selectedList[0] ?? null;
 
   return (
     <section className="hotels" id="hotels" aria-labelledby="hotels-title">
@@ -295,6 +294,12 @@ export default function HotelSection({ row }: { row: PlanRow }) {
         ) : null}
       </div>
 
+      {selectedList.length > 1 ? (
+        <p className="hotels-sub">
+          Selected stays:{" "}
+          {selectedList.map((h) => h.name).join(" · ")}
+        </p>
+      ) : null}
       {selected ? (
         <article className="hotel-selected">
           <HotelPhoto

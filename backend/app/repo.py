@@ -104,12 +104,40 @@ class PlansRepo:
             raise HTTPException(404, "Plan not found.")
         return rows[0]
 
+    async def update_hotels(self, plan_id: str, hotels: list[dict]) -> dict:
+        params = {"id": f"eq.{plan_id}"}
+        headers = {**self.headers, "Prefer": "return=representation"}
+        async with httpx.AsyncClient(timeout=20) as client:
+            res = await client.patch(
+                self.base, headers=headers, params=params, json={"hotels": hotels}
+            )
+        if res.status_code >= 400:
+            raise HTTPException(502, f"Supabase update failed: {res.text[:180]}")
+        rows = res.json()
+        if not rows:
+            raise HTTPException(404, "Plan not found.")
+        return rows[0]
+
     async def update_plan(self, plan_id: str, plan: dict) -> dict:
         params = {"id": f"eq.{plan_id}"}
         headers = {**self.headers, "Prefer": "return=representation"}
         async with httpx.AsyncClient(timeout=20) as client:
             res = await client.patch(
                 self.base, headers=headers, params=params, json={"plan": plan}
+            )
+        if res.status_code >= 400:
+            raise HTTPException(502, f"Supabase update failed: {res.text[:180]}")
+        rows = res.json()
+        if not rows:
+            raise HTTPException(404, "Plan not found.")
+        return rows[0]
+
+    async def set_chat(self, plan_id: str, chat: list[dict]) -> dict:
+        params = {"id": f"eq.{plan_id}"}
+        headers = {**self.headers, "Prefer": "return=representation"}
+        async with httpx.AsyncClient(timeout=20) as client:
+            res = await client.patch(
+                self.base, headers=headers, params=params, json={"chat": chat}
             )
         if res.status_code >= 400:
             raise HTTPException(502, f"Supabase update failed: {res.text[:180]}")

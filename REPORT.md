@@ -601,3 +601,79 @@ No source-code failure was found in the build or test suites. The live hotel sea
 ## What I would tell the next person
 
 The local app is running and its frontend/backend checks pass. Add `HOTEL_API_KEY` to `backend/.env`, restart FastAPI, then search/select a hotel to verify route generation and the Google Maps/KML controls in the browser.
+
+## Status per part — 18 Dec 2026 (agentic refinement loop implementation)
+
+- `chat` column migration: DONE. `ALTER TABLE public.plans ADD COLUMN chat jsonb NOT NULL DEFAULT '[]'::jsonb;` applied on Supabase project `cohtagkdmrnkkrxgjhmk`; no rows returned.
+- Refine endpoint (`POST /api/v1/plans/{plan_id}/refine`, exposed via the BFF at `/api/backend/plans/{planId}/refine`): DONE. Live call with `{"message":"make day 2 more relaxed"}` on plan `0410886f-c1c1-479f-a56f-1acd70317fba` returned HTTP 200 and a new version `14432f3a-247d-479c-b947-f7e54636d79b`; the new row's `chat` held the user message and an assistant entry with `planId`. A second call (`make day 3 more relaxed`) continued the transcript on version `1ccee832-8a9a-4e47-9053-af4cd7d303a5`.
+- Input contract enforced: overlong message (501 chars) → HTTP 422; empty message → HTTP 422; unknown plan id → HTTP 404; plan without a stored starting location → HTTP 400.
+- Chat UI: DONE. The plan page HTML at `/?plan=1ccee832-...` contained the `Plan chat` details panel, the transcript message `make day 3 more relaxed`, the assistant summary, and the fixed chat bar (`chat-fixed-bar`).
+- Frontend tests: DONE. `npm test` printed 61 passed, 0 failed (includes the new `tests/chat.test.ts`).
+- TypeScript: DONE. `npm run typecheck` exited 0.
+- Backend tests: 37 passed, 2 failed. The 2 failures are pre-existing and untouched by this work (`git diff -- backend/app/services/routing.py backend/tests/test_routing.py` is empty): `tests/test_routing.py::test_route_uses_osrm_order_and_provider_durations` and `tests/test_routing.py::test_osrm_failure_keeps_route_unavailable_without_synthetic_times`.
+- Screenshots at 1440/375: UNVERIFIED: not looked at (no browser binary available in this environment).
+
+## What broke and how I fixed it
+
+The refactor of the `select_hotel` route tail into `apply_hotel_routes` (new `backend/app/services/apply_routes.py`) needed import fixes (`from ..models import ...`, `from .routing import route_plan`) after the first import check; fixed and covered by `backend/tests/test_apply_routes.py` (2 passed).
+
+## Claims ledger
+
+- `chat` column added to `plans`: applied via SQL on project `cohtagkdmrnkkrxgjhmk`; Supabase REST read of the plans list returned rows with `chat: []` for older rows.
+- Refine endpoint created and reachable through the BFF: `curl -X POST http://127.0.0.1:3000/api/backend/plans/<id>/refine` with a JSON message returned HTTP 200 and a new plan version.
+- Transcript persisted on the new version row: the plans API returned `chat` entries `[{"role":"user","text":"make day 2 more relaxed"},{"role":"assistant","text":"...","planId":"14432f3a-..."}]`.
+- Frontend chat UI rendered on the plan page: page HTML contained the transcript and `chat-fixed-bar`.
+
+## What I would tell the next person
+
+- The backend (`http://127.0.0.1:8000`) and frontend (`http://127.0.0.1:3000`) are running; the plan page at `/?plan=1ccee832-8a9a-4e47-9053-af4cd7d303a5` shows the Plan chat panel and fixed bar.
+- The 2 `test_routing.py` failures predate this work; do not treat them as regressions without a clean-tree check.
+
+## Bug fix — 18 Dec 2026 (location type-ahead at 127.0.0.1:3000)
+
+- Root cause: Next.js 16 dev server blocked cross-origin dev/HMR resources for host `127.0.0.1`; opening `http://127.0.0.1:3000/` served HTML without hydrating the client, so typing in the Place / Starting location inputs made no API requests. `http://localhost:3000/` hydrated and the type-ahead worked.
+- Fix: added `allowedDevOrigins: ["127.0.0.1"]` to `next.config.mjs` and restarted the dev server. Also shrank the fixed chat bar (removed the "Plan chat" label, 36 px input/button, no top margin on the bar form) so it no longer overlapped the bottom of the Place input on the home page.
+- Evidence (Playwright against `http://127.0.0.1:3000/`): Place search for "Par" returned 5 options (`Paris`, `Parrish`, `Parma`, `Parkton`, `Paris`); Starting location search for "Charles" returned 5 options; no console errors; 375 px check `scrollWidth=375`, `clientWidth=375`; screenshots saved at `shots/phase-i-typeahead-1440.png` and `shots/phase-i-typeahead-375.png`; `npm test` 61 passed; `npm run typecheck` exited 0.
+
+## Bug fix — 18 Dec 2026 (chat transcript + refined plan update display)
+
+- Root cause A: `PlanChat` stored `row.chat` in `useState` and was not remounted when the app soft-navigated to the refined plan version (`router.push('/?plan=<new id>')`), so the collapsible pane kept showing the previous transcript and never the newly resolved user/assistant messages. Fixed by deriving messages directly from `row.chat`, auto-opening the collapsible panel when history exists (still collapsible), and keying `PlanChat` per plan id (`chat-${row.id}`).
+- Root cause B: no visible confirmation that the plan changed after a refinement. Added a "Updated from plan chat — '<last request>'" banner at the top of the plan view; the plan summary/days already update because the refined plan is a new version row.
+- Also fixed React duplicate-key console errors (sibling `key={row.id}` collision between `HotelSection` and `PlanChat`; duplicate meal names keyed by name).
+- Evidence (Playwright, `http://127.0.0.1:3000/?plan=97d71e49-...`): collapsed panel, sent a message from the fixed bar, waited for refine; URL switched to the new plan id, panel auto-opened with 8 transcript messages including the new exchange, banner showed the latest request, plan summary changed, input cleared, console errors 0. Screenshot: `shots/phase-i-refined-chat-1440.png`. `npm test` 61 passed; `npm run typecheck` exited 0.
+
+## Bug fix — 18 Dec 2026 (Starting location search "unavailable")
+
+- Root cause: Photon (`photon.komoot.io`) refused connections from this machine (`curl` HTTP 000; DNS resolved to 116.202.51.114), and the backend's `search_locations` raised 502, which the Starting location box showed as "Location search is unavailable." OSM Nominatim responded HTTP 200.
+- Fix: `backend/app/services/routing.py` now tries Photon first and falls back to Nominatim on any Photon failure (connection error, timeout, 4xx/5xx, invalid JSON), throttled to 1 request/second with the `Travio travel planner` User-Agent, using the same filtering, 8-result cap and cache. `NOMINATIM_BASE_URL` added to `backend/app/config.py`, `backend/.env.example`, `backend/README.md` and `TECH-STACK.md` §3.22.
+- Evidence: `backend/.venv/bin/python -m pytest -q` → 38 passed, 2 pre-existing routing failures; new test `test_location_search_falls_back_to_nominatim_when_photon_fails` passed. `curl http://127.0.0.1:3000/api/backend/route-locations?q=Ko&airportOnly=false&destination=Kolkata` → HTTP 200 with 8 results. Playwright on `127.0.0.1:3000`: Starting location "Ko" showed 8 options and no error; "Kolkata" showed 2 options; console errors 0. Screenshot `shots/phase-i-location-fallback-1440.png`.
+
+## Multiple hotels / split stays (19 Dec 2026)
+
+**Status per part**
+- Backend data model: DONE
+  evidence: `Day.hotel_id` added (`backend/app/models.py`); `plans.hotels` jsonb column added via SQL on project `cohtagkdmrnkkrxgjhmk` (Supabase REST read returned `"hotels":[]`); new `backend/app/hotels.py` with `selected_hotels`, `hotel_ids`, `day_hotel_id`, `validate_hotel_assignment`.
+- Multi-hotel selection: DONE
+  evidence: `POST /api/v1/plans/{id}/hotel` now adds a further offer to the `hotels` list (re-selecting an offer replaces its snapshot); response includes `hotels`; `repo.update_hotels` added; live probe selected two offers on one plan and the response `hotels` contained both ids, legacy `hotel` = first.
+- Day→hotel assignment validation: DONE
+  evidence: `backend/tests/test_hotels.py` (7 passed) covers unknown hotel id → HTTP 400, day referencing a search-result offer or its hotelId accepted, non-consecutive assignment accepted; `backend/tests/test_multi_hotel.py` (2 passed) covers adding a second hotel and snapshot replacement.
+- search_hotels for an extra place: DONE (code) / UNVERIFIED (live)
+  evidence: `backend/app/agent.py` `search_hotels` tool schema/execute accept an optional `place`; backend pytest does not exercise it; live Nuitee search for "Sliguri" not yet confirmed (Sliguri has no Nuitee place entry).
+- Frontend display of multiple hotels: DONE (typecheck/build/tests)
+  evidence: `lib/screen.ts` `PlanRow.hotels`, `lib/plan.ts` day `hotelId`, `components/PlanView.tsx` renders "Stay at <hotel>" per day with `day.hotelId`, `components/HotelSection.tsx` lists all selected stays, `lib/export.ts` `hotelLinesFor` lists every hotel.
+- Exports with multiple hotels: PARTIAL
+  evidence: text lines (Excel/Notes) list every hotel via `backend/app/exports.py::_hotel_lines` and `lib/export.ts::hotelLinesFor`; the PDF "Your hotel" section renders the first hotel with its photo and one compact line per additional selected hotel.
+- Docs: DONE
+  evidence: PRD amendment Rev 19, TECH-STACK amendment, IMPLEMENTATION-PLAN decision row updated.
+
+**Known gaps (not done in this slice)**
+- Route anchoring at the assigned hotel is implemented (route_plan takes hotel_by_day_id; test added) but not yet exercised end-to-end with a real multi-hotel plan and day assignments.
+- Booking flow still binds to a single hotel (the booking dialog uses the last verified hotel).
+- No end-to-end run produced day→hotel assignments for the Kolkata/Sliguri/Darjeeling example (the ad-hoc refine produced a plan with no hotels and no `hotelId`s); assignment still needs the model/LLM to set per-day `hotelId` and hotels selected first.
+- Feasibility of the example (public geocoding + OSRM): all three places resolve; pairwise routes exist (Kolkata→Sliguri ≈752 km/613 min, Sliguri→Darjeeling ≈845 km/663 min, Kolkata→Darjeeling ≈636 km/498 min).
+- The 2 `test_routing.py` failures predate this work.
+
+## First-load list dedupe + zero search state (19 Dec, revised)
+
+- `app/page.tsx` `Earlier plans` nav now lists only the earliest row per `place` via the new `earliestPlansPerPlace` helper (`lib/screen.ts`); `resolveScreen` still returns all rows so `?plan=<id>` lookups for refined versions keep working. Frontend typecheck clean, `npm test` 61/61 pass, `npm run build` compiled.
+- `components/HotelSection.tsx` no longer auto-searches when a plan has a destination but no stored offers; search results start empty until the user clicks "Search hotels".

@@ -57,6 +57,27 @@ export async function apiCreatePlan(
   }
 }
 
+export async function apiRefinePlan(
+  planId: string,
+  body: { message: string; overrides?: Record<string, unknown> },
+): Promise<{ ok: true; row: PlanRow } | { ok: false; message: string }> {
+  try {
+    const res = await fetch(`/api/backend/plans/${planId}/refine`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) return { ok: false, message: await readError(res) };
+    const json = (await res.json()) as { id?: string; plan?: PlanRow };
+    if (!json.id || !json.plan) {
+      return { ok: false, message: "The backend did not return a refined plan." };
+    }
+    return { ok: true, row: json.plan };
+  } catch {
+    return { ok: false, message: "The Python backend is not reachable." };
+  }
+}
+
 export async function apiSearchHotels(body: unknown): Promise<
   | { ok: true; offers: HotelOffer[] }
   | { ok: false; message: string }
@@ -112,7 +133,10 @@ export async function apiSearchRouteLocations(
 export async function apiVerifyHotel(
   planId: string,
   offer: HotelOffer,
-): Promise<{ ok: true; hotel: HotelSnapshot } | { ok: false; message: string }> {
+): Promise<
+  | { ok: true; hotel: HotelSnapshot; hotels: HotelSnapshot[] }
+  | { ok: false; message: string }
+> {
   try {
     const res = await fetch(`/api/backend/plans/${planId}/hotel`, {
       method: "POST",
@@ -120,9 +144,16 @@ export async function apiVerifyHotel(
       body: JSON.stringify(offer),
     });
     if (!res.ok) return { ok: false, message: await readError(res) };
-    const json = (await res.json()) as { hotel?: HotelSnapshot };
+    const json = (await res.json()) as {
+      hotel?: HotelSnapshot;
+      hotels?: HotelSnapshot[];
+    };
     if (!json.hotel) return { ok: false, message: "The price was not verified." };
-    return { ok: true, hotel: json.hotel };
+    return {
+      ok: true,
+      hotel: json.hotel,
+      hotels: json.hotels ?? [json.hotel],
+    };
   } catch {
     return { ok: false, message: "The price check is not reachable." };
   }

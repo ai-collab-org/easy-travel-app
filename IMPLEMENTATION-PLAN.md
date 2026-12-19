@@ -14,6 +14,8 @@ This document answers one question: **in what order, and what is demonstrable at
 
 > **Amendment, 1 Dec 2026 — Phase E, photos and both downloads.** The member added real hotel and room photos with a click-to-expand popup, and a choice of Excel or PDF. Feasibility was verified: `/data/hotel` returned 57 hotel photos and 7 rooms with photos, the rate's `mappedRoomId` matched a room ID, and image URLs returned 200 JPEG. Phase E adds the gallery, the viewer, the PDF route and the two-button download. Decisions: PRD Q27–Q33. Design: `TECH-STACK.md` §3.11 and §3.20. `pdf-lib` is the chosen PDF library and is **not yet run** — Step 18's verify line is what retires that.
 
+> **Amendment, 15 Dec 2026 — Phase I, agentic refinement loop.** The member asked for an agentic loop in the search result/build itinerary: a chatbot-style section in the plan result panel takes natural-language input and refines or changes the plan, including day-to-day activity changes relative to the selected hotel (or a new hotel choice). Decisions: PRD Q49–Q50. Design: `TECH-STACK.md` §3.21. Phase I is Step 29 onward.
+
 **The order in one line:** deploy something, then lock the input, then lock the output shape, then make it real, then protect it, then let people take it away, then polish, then prove it. The two unknowns that could invalidate everything (can a real plan be produced, and are the labels actually enforced) are retired by **Step 4**, before export, polish, or any audit is built on top.
 
 ---
@@ -380,6 +382,40 @@ This document answers one question: **in what order, and what is demonstrable at
 
 ---
 
+## Phase I — Agentic refinement loop (added 15 Dec 2026)
+
+**Order:** transcript storage first (additive), then the refine endpoint, then the chat UI, then audits. Each step's "See" line is the phone gate.
+
+**Implementation status:** completed locally on 18 Dec (route item 9; Steps 29–32; verified through the BFF and unit tests).
+
+### Step 29 — chat transcript column (additive)
+
+**Build:** add an additive `chat` column to the `plans` table: an array of `{role: "user" | "assistant", text: string, planId?: string}`. Existing rows read unchanged.
+
+**See:** existing plan rows read unchanged.
+
+**Verify:** migration applied; existing plans read fine.
+
+### Step 30 — refine endpoint (additive)
+
+**Build:** `POST /api/v1/plans/{plan_id}/refine` with `{plan_id, message, overrides?}`. Validate the message (non-empty, at most 500 characters) and the overrides (same input contract as the form: start/end date rules, pace, interests, currency; the destination stays locked). Load the plan row, merge the overrides with the stored inputs, run the existing agent loop with the message as the refinement instruction, validate the returned plan (Plan schema + label check), re-run the route pass if a hotel is selected (routes use the hotel's coordinates), and save the refined plan as a **new version** (new plan id). An unparseable or unknown request returns a clear message and changes nothing.
+
+**See:** on the phone, open a plan, send "make day 2 more relaxed" in the chat, the plan switches to a new version; the previous version is still in the saved list.
+
+**Verify:** unit tests on message validation and override merge; a real run producing a valid new version.
+
+### Step 31 — chat UI (additive)
+
+**Build:** in the plan result area, a collapsible chat panel and a fixed chat bar. The message input refuses empty and longer than 500 characters. Each message is sent to the refine endpoint; the transcript is stored with the plan (Step 29 field). The plan view switches to the new version's plan id when the refinement succeeds.
+
+**See:** on the phone, the chat is reachable from the plan panel at 375 px; the plan updates to the refined version.
+
+### Step 32 — audits (additive)
+
+**Build:** Playwright for a chat message ("make day 2 more relaxed") -> new plan version, previous version still in the list; an unknown request changes nothing; with a hotel selected the routes are recomputed from the hotel coordinates.
+
+---
+
 ## Decisions most expensive to reverse, and where they happen
 
 | Decision | Step | Why it is there, and what it would cost to undo later |
@@ -389,7 +425,7 @@ This document answers one question: **in what order, and what is demonstrable at
 | **The plan JSON contract** | 3 / 15 | The renderer, the schema, the prompt, the label check and the spreadsheet all hang off it. Step 15 changes it once: hotel removed, cost relabelled. |
 | **Weather is nullable, and the gap is a state** | 3 (fixture) / 5 (live) | Baked into the schema (`weather: null`), the prompt and the label check. Discovering it needed to be an error instead would touch all three. |
 | **One model call, one structured response** | 4 | Per-day calls or streaming would change the route, the UI and the prompt. Retired by a 31-day real run in Step 4. |
-| **One hotel per trip, chosen by the traveller, snapshot stored** | 14 | The plan's hotel reference, the saved row, the export and the verified-price state all depend on it. Per-day hotels later would be a different booking model. |
+| **One hotel per trip, chosen by the traveller, snapshot stored** | 14 | The plan's hotel reference, the saved row, the export and the verified-price state all depend on it. Superseded 19 Dec: multiple hotels / split stays (per-day `hotelId`, `hotels` list) are added; per-hotel booking/routes remain open. |
 | **Hotel money is Nuitee money, never generated or converted** | 13 | If it were relaxed, every honesty metric (C9) would need re-testing. Keeping it means the model never touches hotel fields. |
 | **Photos are supplier URLs, never rehosted** | 17 | The gallery, the PDF photo and the terms story all depend on it. Rehosting later adds storage, licensing and takedown work. |
 | **One shared formatter, two documents** | 18 / 19 | Excel and PDF must agree on every label and day. Duplicating layout logic would let the two files drift and break metric 19. |

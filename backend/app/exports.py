@@ -39,17 +39,22 @@ def _travellers(row: dict) -> str:
 
 
 def _hotel_lines(row: dict) -> list[str]:
-    hotel = row.get("hotel")
-    if not hotel:
+    from .hotels import selected_hotels
+
+    hotels = selected_hotels(row)
+    if not hotels:
         return ["No hotel selected yet. Search live hotels in the app."]
-    return [
-        f"Hotel: {hotel.get('name')} · {hotel.get('stars') or ''} stars · {hotel.get('rating') or ''}/10",
-        hotel.get("address") or "Address not supplied",
-        f"Room: {hotel.get('roomName')} · {_travellers(row)}",
-        f"Price: {_money(hotel.get('total', 0), row.get('currency', 'USD'), 2)} total · "
-        f"about {_money(hotel.get('perNight', 0), row.get('currency', 'USD'), 2)} per night",
-        "Price verified with the hotel." if hotel.get("verifiedAt") else "Live price, not yet verified.",
-    ]
+    lines: list[str] = []
+    for hotel in hotels:
+        lines.extend([
+            f"Hotel: {hotel.get('name')} · {hotel.get('stars') or ''} stars · {hotel.get('rating') or ''}/10",
+            hotel.get("address") or "Address not supplied",
+            f"Room: {hotel.get('roomName')} · {_travellers(row)}",
+            f"Price: {_money(hotel.get('total', 0), row.get('currency', 'USD'), 2)} total · "
+            f"about {_money(hotel.get('perNight', 0), row.get('currency', 'USD'), 2)} per night",
+            "Price verified with the hotel." if hotel.get("verifiedAt") else "Live price, not yet verified.",
+        ])
+    return lines
 
 
 def filename(row: dict, ext: str) -> str:
@@ -231,6 +236,24 @@ def build_pdf(row: dict) -> bytes:
             text("Sandbox rates — test bookings only", 9, DANGER, True)
     else:
         text("No hotel selected yet. Search live hotels in the app.", 10, MUTED)
+    from .hotels import selected_hotels
+
+    for hotel in selected_hotels(row)[1:]:
+        if y < margin + 150:
+            break
+        pdf.setFillColor(INK)
+        pdf.setFont("Helvetica-Bold", 10)
+        pdf.drawString(margin + 8, y - 13, f"Hotel: {hotel.get('name', '')}")
+        y -= 16
+        pdf.setFont("Helvetica", 9)
+        pdf.setFillColor(MUTED)
+        pdf.drawString(
+            margin + 8,
+            y - 13,
+            f"{_money(hotel.get('total', 0), currency, 2)} total · "
+            f"about {_money(hotel.get('perNight', 0), currency, 2)} per night",
+        )
+        y -= 14
     y -= 12
 
     for index, day in enumerate((row.get("plan") or {}).get("days") or [], 1):
