@@ -1,18 +1,12 @@
-import PlanForm from "@/components/PlanForm";
-import PlanView from "@/components/PlanView";
+import HomeClient from "@/components/HomeClient";
 import StatePanel from "@/components/StatePanel";
 import Logo from "@/components/Logo";
 import { fetchPlansServer } from "@/lib/api";
-import { prettyDate } from "@/lib/format";
 import { resolveScreen, type PlanRow } from "@/lib/screen";
 
 export const dynamic = "force-dynamic";
 
-export default async function Home({
-  searchParams,
-}: {
-  searchParams: Promise<{ plan?: string }>;
-}) {
+export default async function Home() {
   const result = await fetchPlansServer();
   let rows: PlanRow[] = [];
   let error: string | null = null;
@@ -25,11 +19,6 @@ export default async function Home({
   else if (!result.setting) error = result.message ?? "The backend did not answer.";
 
   const state = resolveScreen(config, error, rows);
-  const params = await searchParams;
-  const selected =
-    state.kind === "ready"
-      ? state.rows.find((row) => row.id === params.plan) ?? state.rows[0]
-      : null;
 
   return (
     <div className="site">
@@ -59,34 +48,11 @@ export default async function Home({
       </section>
 
       <main className="shell main">
-        {state.kind === "ready" ? <PlanForm /> : null}
         {state.kind !== "ready" ? <StatePanel state={state} /> : null}
-        {state.kind === "empty" ? <PlanForm /> : null}
-
-        {selected ? (
-          <>
-            <PlanView row={selected} />
-            {state.kind === "ready" && state.rows.length > 1 ? (
-              <nav className="recent" aria-label="Earlier plans">
-                <span className="recent-label">Earlier plans</span>
-                <ul>
-                  {state.rows.slice(0, 6).map((row) => (
-                    <li key={row.id}>
-                      <a
-                        className={`chip${
-                          row.id === selected.id ? " chip-active" : ""
-                        }`}
-                        href={`/?plan=${row.id}`}
-                      >
-                        {row.place}
-                        <span>{prettyDate(row.start_date)}</span>
-                      </a>
-                    </li>
-                  ))}
-                </ul>
-              </nav>
-            ) : null}
-          </>
+        {state.kind === "ready" || state.kind === "empty" ? (
+          <HomeClient
+            initialRows={state.kind === "ready" ? state.rows : []}
+          />
         ) : null}
       </main>
 

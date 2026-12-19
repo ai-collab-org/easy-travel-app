@@ -615,3 +615,10 @@ The local app is running and its frontend/backend checks pass. Add `HOTEL_API_KE
 - Live UI fixed: Playwright returned `status: 200`, `placeOptions: 2`, `startOptionCount: 8`, `unavailableError: 0`.
 - Backend tests: `.venv/bin/python -m pytest -q` -> `26 passed, 2 failed`; the two failures are the pre-existing OSRM mock tests present before this change.
 - Current workspace changes were preserved on branch `feature/multi-hotel-search` at commit `b6246d9` before switching to `main`.
+
+## Zero state on load/refresh — main (19 Dec 2026)
+
+- `app/page.tsx` + new `components/HomeClient.tsx`: the home screen no longer auto-selects the newest saved plan; it renders a zero-state panel (`No plan loaded yet`) until the user picks an earlier plan or generates a new one in the current session. `Earlier plans` stays at the bottom and now uses `earliestPlansPerPlace` (`lib/screen.ts`) so only the earliest plan per place is listed.
+- `components/PlanForm.tsx`: accepts `onPlanReady` and hands the ready plan to `HomeClient` instead of pushing `/?plan=<id>`, so refreshing returns to the zero state.
+- `app/globals.css`: added `.plan-zero`, `.plan-zero-title`, `.plan-zero-body`.
+- Evidence: `npm test` -> 59 passed / 0 failed; `npm run typecheck` clean; `npm run build` compiled. Playwright against the production build on `127.0.0.1:3010`: initial `zeroState: 1`, `planTitle: 0`, `hotelCards: 0`, `earlierChips: 3`; selecting an earlier plan showed `Siliguri, India` at URL `/`; reload returned `zeroState: 1`, `planTitle: 0`, `hotelCards: 0`, `earlierChips: 3`; 375px viewport `overflow: false`.

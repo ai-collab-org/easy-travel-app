@@ -63,3 +63,14 @@ export function resolveScreen(
   if (rows.length === 0) return { kind: "empty" };
   return { kind: "ready", rows };
 }
+
+export function earliestPlansPerPlace(rows: PlanRow[]): PlanRow[] {
+  const earliest = new Map<string, PlanRow>();
+  for (const row of rows) {
+    const current = earliest.get(row.place);
+    if (!current || (row.created_at ?? "") < (current.created_at ?? "")) {
+      earliest.set(row.place, row);
+    }
+  }
+  return [...earliest.values()];
+}

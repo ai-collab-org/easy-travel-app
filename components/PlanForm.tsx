@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
 import {
   apiSearchRouteLocations,
   streamAgentRun,
   type AgentEvent,
 } from "@/lib/api";
+import type { PlanRow } from "@/lib/screen";
 import { horizonEnd } from "@/lib/dates";
 import { splitOccupancies, type RouteLocation } from "@/lib/input";
 import { CURRENCIES } from "@/lib/money";
@@ -83,8 +83,11 @@ function growAgentStep(
   return steps;
 }
 
-export default function PlanForm() {
-  const router = useRouter();
+export default function PlanForm({
+  onPlanReady,
+}: {
+  onPlanReady?: (row: PlanRow) => void;
+}) {
   const [query, setQuery] = useState("");
   const [options, setOptions] = useState<Place[]>([]);
   const [open, setOpen] = useState(false);
@@ -272,27 +275,11 @@ export default function PlanForm() {
     runAbort.current = controller;
 
     const refreshToPlan = (event: AgentEvent) => {
-      const plan =
+      const row =
         "plan" in event && event.plan && typeof event.plan === "object"
-          ? (event.plan as { id?: string })
+          ? (event.plan as PlanRow)
           : null;
-      if (plan?.id) {
-        router.push(`/?plan=${encodeURIComponent(plan.id)}`, { scroll: false });
-        const started = Date.now();
-        const scrollWhenReady = () => {
-          const target = document.querySelector(
-            `[data-plan-id="${plan.id}"]`,
-          );
-          if (target) {
-            target.scrollIntoView({ behavior: "smooth", block: "start" });
-            return;
-          }
-          if (Date.now() - started < 6000) {
-            window.setTimeout(scrollWhenReady, 100);
-          }
-        };
-        scrollWhenReady();
-      }
+      if (row?.id) onPlanReady?.(row);
     };
 
     try {

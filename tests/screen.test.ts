@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resolveScreen, type PlanRow } from "../lib/screen.ts";
+import {
+  earliestPlansPerPlace,
+  resolveScreen,
+  type PlanRow,
+} from "../lib/screen.ts";
 
 const row: PlanRow = {
   id: "00000000-0000-0000-0000-000000000001",
@@ -82,4 +86,20 @@ test("rows are returned as ready", () => {
   const state = resolveScreen({ ok: true }, null, [row]);
   assert.equal(state.kind, "ready");
   if (state.kind === "ready") assert.equal(state.rows[0].place, "Lisbon");
+});
+
+test("earlier plans lists only the earliest row per place", () => {
+  const newer = { ...row, id: "newer", created_at: "2026-12-01T00:00:00Z" };
+  const older = { ...row, id: "older", created_at: "2026-11-01T00:00:00Z" };
+  const other = {
+    ...row,
+    id: "other",
+    place: "Porto",
+    created_at: "2026-11-15T00:00:00Z",
+  };
+  const earliest = earliestPlansPerPlace([newer, other, older]);
+  assert.deepEqual(
+    earliest.map((item) => item.id).sort(),
+    ["older", "other"],
+  );
 });
