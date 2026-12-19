@@ -20,10 +20,13 @@ Set `PYTHON_API_URL` and `INTERNAL_API_TOKEN` in the root `.env.local`; keep the
 model, Nuitee and Supabase keys here only.
 
 Route location autocomplete and driving estimates use Photon and OSRM from
-OpenStreetMap. The public pilot defaults are:
+OpenStreetMap. If Photon is unreachable, location search falls back to OSM
+Nominatim (throttled to at most one request per second). The public pilot
+defaults are:
 
 ```env
 PHOTON_BASE_URL=https://photon.komoot.io
+NOMINATIM_BASE_URL=https://nominatim.openstreetmap.org
 OSRM_BASE_URL=https://router.project-osrm.org
 ```
 

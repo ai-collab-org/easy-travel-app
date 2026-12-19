@@ -94,25 +94,40 @@ def _route_location(feature: dict) -> RouteLocation | None:
         return None
 
 
-async def search_locations(
+def _filter_locations(
+    locations: list[RouteLocation],
+    *,
+    airport_only: bool,
+    near: tuple[float, float] | None,
+) -> list[RouteLocation]:
+    results: list[RouteLocation] = []
+    seen: set[tuple[str, float, float]] = set()
+    for location in locations:
+        if airport_only and not location.is_airport:
+            continue
+        if (
+            airport_only
+            and near
+            and _distance_km(near[0], near[1], location.lat, location.lon)
+            > MAX_AIRPORT_DISTANCE_KM
+        ):
+            continue
+        key = (location.name.casefold(), location.lat, location.lon)
+        if key in seen:
+            continue
+        seen.add(key)
+        results.append(location)
+        if len(results) == 8:
+            break
+    return results
+
+
+async def _photon_locations(
     query: str,
     *,
-    airport_only: bool = False,
-    near: tuple[float, float] | None = None,
+    near: tuple[float, float] | None,
 ) -> list[RouteLocation]:
-    cleaned = query.strip()
-    if len(cleaned) < 2:
-        return []
-    cache_key = (
-        cleaned.casefold(),
-        airport_only,
-        round(near[0], 3) if near else None,
-        round(near[1], 3) if near else None,
-    )
-    if cache_key in location_cache:
-        return location_cache[cache_key]
-
-    params: dict[str, str | int | float] = {"q": cleaned, "limit": 20}
+    params: dict[str, str | int | float] = {"q": query, "limit": 20}
     if near:
         params.update({"lat": near[0], "lon": near[1]})
     try:
@@ -134,31 +149,142 @@ async def search_locations(
     except (ValueError, AttributeError) as exc:
         raise RouteProviderError("Location search returned an invalid response.") from exc
 
-    results: list[RouteLocation] = []
-    seen: set[tuple[str, float, float]] = set()
+    locations: list[RouteLocation] = []
     for feature in features:
-        if not isinstance(feature, dict):
-            continue
-        properties = feature.get("properties") or {}
-        if airport_only and not _airport(properties):
-            continue
-        location = _route_location(feature)
-        if not location:
-            continue
-        if (
-            airport_only
-            and near
-            and _distance_km(near[0], near[1], location.lat, location.lon)
-            > MAX_AIRPORT_DISTANCE_KM
-        ):
-            continue
-        key = (location.name.casefold(), location.lat, location.lon)
-        if key in seen:
-            continue
-        seen.add(key)
-        results.append(location)
-        if len(results) == 8:
-            break
+        if isinstance(feature, dict):
+            location = _route_location(feature)
+            if location:
+                locations.append(location)
+    return locations
+
+
+_nominatim_lock = asyncio.Lock()
+_nominatim_last = 0.0
+NOMINATIM_MIN_INTERVAL_SECONDS = 1.0
+
+
+def _nominatim_location(item: dict) -> RouteLocation | None:
+    if not isinstance(item, dict):
+        return None
+    name = item.get("name") or str(item.get("display_name") or "").split(",")[0]
+    name = str(name).strip()[:160]
+    try:
+        lat = float(item.get("lat"))
+        lon = float(item.get("lon"))
+    except (TypeError, ValueError):
+        return None
+    if (
+        not name
+        or not math.isfinite(lat)
+        or not math.isfinite(lon)
+        or not -90 <= lat <= 90
+        or not -180 <= lon <= 180
+    ):
+        return None
+    address = item.get("address") if isinstance(item.get("address"), dict) else {}
+    parts: list[str] = []
+    road = " ".join(
+        str(part).strip()
+        for part in (address.get("house_number"), address.get("road"))
+        if part and str(part).strip()
+    )
+    if road:
+        parts.append(road)
+    for key in ("city", "town", "village", "state", "country"):
+        value = str(address.get(key) or "").strip()
+        if value and value not in parts:
+            parts.append(value)
+    category = str(item.get("category") or "").strip().lower()
+    type_ = str(item.get("type") or "").strip().lower()
+    return RouteLocation(
+        name=name,
+        address=", ".join(parts),
+        lat=lat,
+        lon=lon,
+        isAirport=category == "aeroway" and type_ in AIRPORT_VALUES,
+        osmKey=category or None,
+        osmValue=type_ or None,
+    )
+
+
+async def _nominatim_locations(
+    query: str,
+    *,
+    near: tuple[float, float] | None,
+) -> list[RouteLocation]:
+    global _nominatim_last
+    params: dict[str, str | int | float] = {
+        "format": "jsonv2",
+        "q": query,
+        "limit": 20,
+        "addressdetails": 1,
+    }
+    if near:
+        params.update(
+            {
+                "viewbox": f"{near[1] - 2},{near[0] + 2},{near[1] + 2},{near[0] - 2}",
+                "bounded": 0,
+            }
+        )
+    async with _nominatim_lock:
+        now = asyncio.get_running_loop().time()
+        wait = NOMINATIM_MIN_INTERVAL_SECONDS - (now - _nominatim_last)
+        if wait > 0:
+            await asyncio.sleep(wait)
+        try:
+            async with httpx.AsyncClient(timeout=8) as client:
+                response = await client.get(
+                    f"{settings.nominatim_base_url}/search",
+                    params=params,
+                    headers={"User-Agent": "Travio travel planner"},
+                )
+        except httpx.TimeoutException as exc:
+            raise RouteProviderError("Location search timed out.") from exc
+        except httpx.RequestError as exc:
+            raise RouteProviderError("Location search is unavailable.") from exc
+        finally:
+            _nominatim_last = asyncio.get_running_loop().time()
+
+    if response.status_code >= 400:
+        raise RouteProviderError("Location search is unavailable.")
+    try:
+        data = response.json()
+    except ValueError as exc:
+        raise RouteProviderError("Location search returned an invalid response.") from exc
+    items = data if isinstance(data, list) else []
+    return [
+        location
+        for location in (_nominatim_location(item) for item in items)
+        if location is not None
+    ]
+
+
+async def search_locations(
+    query: str,
+    *,
+    airport_only: bool = False,
+    near: tuple[float, float] | None = None,
+) -> list[RouteLocation]:
+    cleaned = query.strip()
+    if len(cleaned) < 2:
+        return []
+    cache_key = (
+        cleaned.casefold(),
+        airport_only,
+        round(near[0], 3) if near else None,
+        round(near[1], 3) if near else None,
+    )
+    if cache_key in location_cache:
+        return location_cache[cache_key]
+
+    try:
+        locations = await _photon_locations(cleaned, near=near)
+    except RouteProviderError as photon_error:
+        try:
+            locations = await _nominatim_locations(cleaned, near=near)
+        except RouteProviderError:
+            raise photon_error
+    results = _filter_locations(locations, airport_only=airport_only, near=near)
     location_cache[cache_key] = results
     return results
 
