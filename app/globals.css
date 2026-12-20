@@ -2412,6 +2412,12 @@ select.input {
   margin: 8px 0 0;
 }
 
+.chat-notice {
+  color: var(--success, #1a7f37);
+  font-size: 0.8rem;
+  margin: 8px 0 0;
+}
+
 .chat-fixed-bar {
   position: fixed;
   left: 0;

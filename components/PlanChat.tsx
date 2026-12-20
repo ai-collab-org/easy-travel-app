@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import type { ChatEntry, PlanRow } from "@/lib/screen";
 import { apiRefinePlan } from "@/lib/api";
 import { validateChatMessage } from "@/lib/chat";
+import { GENERIC_FAILURE } from "@/lib/plan";
 
 function ChatTranscript({ messages }: { messages: ChatEntry[] }) {
   if (messages.length === 0) {
@@ -53,6 +54,7 @@ export default function PlanChat({
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const submit = async (raw: string) => {
     const message = raw.trim();
@@ -62,6 +64,7 @@ export default function PlanChat({
       return;
     }
     setError(null);
+    setNotice(null);
     setSending(true);
     const result = await apiRefinePlan(row.id, { message });
     setSending(false);
@@ -69,7 +72,17 @@ export default function PlanChat({
       setError(result.message);
       return;
     }
+    if (
+      result.row.agent_status === "failed" ||
+      result.row.plan.summary === GENERIC_FAILURE
+    ) {
+      setError(
+        "The model could not update the plan. Please ask for a smaller change.",
+      );
+      return;
+    }
     setInput("");
+    setNotice("Plan updated. A new version is ready.");
     if (onRefined) {
       onRefined(result.row);
     } else {
@@ -112,10 +125,13 @@ export default function PlanChat({
         <summary>Plan chat</summary>
         <ChatTranscript messages={messages} />
         {error ? <p className="chat-error">{error}</p> : null}
+        {notice ? <p className="chat-notice">{notice}</p> : null}
         {form("chat-input-panel")}
       </details>
       <div className="chat-fixed-bar">
         {form("chat-input-bar")}
+        {error ? <p className="chat-error">{error}</p> : null}
+        {notice ? <p className="chat-notice">{notice}</p> : null}
       </div>
     </>
   );
