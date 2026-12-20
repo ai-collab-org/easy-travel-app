@@ -335,3 +335,22 @@ async def test_location_search_falls_back_to_nominatim_when_photon_fails(monkeyp
     assert results[0].address == "Kolkata, West Bengal, India"
     assert results[1].is_airport is True
     assert [item.name for item in airports] == ["Kolkata Airport"]
+
+
+@pytest.mark.asyncio
+async def test_location_search_returns_more_than_eight_cities(monkeypatch):
+    monkeypatch.setattr(settings, "photon_base_url", "https://photon.test")
+    routing.location_cache.clear()
+    features = [
+        {
+            "properties": {"name": f"City {index}", "osm_key": "place", "osm_value": "city"},
+            "geometry": {"coordinates": [2.3 + index * 0.1, 48.8]},
+        }
+        for index in range(12)
+    ]
+    with respx.mock() as mock:
+        mock.get("https://photon.test/api/").mock(
+            return_value=httpx.Response(200, json={"features": features})
+        )
+        results = await routing.search_locations("City")
+    assert len(results) == 12

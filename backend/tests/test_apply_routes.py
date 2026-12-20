@@ -91,5 +91,6 @@ def test_apply_hotel_routes_passes_day_hotel_map(monkeypatch):
     plan = asyncio.run(apply_hotel_routes(row))
     mapping = called["hotel_by_day_id"]
     assert mapping is not None
-    assert set(mapping) == {"o1", "o2"}
+    assert set(mapping) == {"o1", "h1", "o2", "h2"}
     assert mapping["o2"].name == "Hotel Y"
+    assert mapping["h2"].name == "Hotel Y"

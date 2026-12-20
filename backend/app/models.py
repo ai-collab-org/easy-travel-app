@@ -121,6 +121,11 @@ class RefineRequest(ApiModel):
     overrides: RefineOverrides | None = None
 
 
+class DayHotelRequest(ApiModel):
+    date: str = Field(min_length=10, max_length=10)
+    hotel_id: str | None = None
+
+
 class HotelSearchRequest(ApiModel):
     place_id: str
     start: str
@@ -206,6 +211,7 @@ class HotelOffer(ApiModel):
     currency: Currency
     taxes: list[TaxLine] = Field(default_factory=list)
     searched_at: str
+    place: str | None = None
 
 
 class HotelSnapshot(HotelOffer):

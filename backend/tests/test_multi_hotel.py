@@ -122,3 +122,108 @@ def test_select_hotel_replaces_existing_snapshot(monkeypatch):
     assert len(body["hotels"]) == 1
     assert body["hotels"][0]["offerId"] == "o1"
     assert body["hotels"][0]["total"] == 250
+
+
+def day_hotel_row():
+    row = base_row()
+    row["hotel"] = offer_payload("o1", "Hotel One")
+    row["hotels"] = [offer_payload("o1", "Hotel One")]
+    row["hotel_offers"] = [
+        row["hotel"],
+        offer_payload("offer-long-2", "Hotel Two") | {"hotelId": "lp-two"},
+    ]
+    row["plan"]["days"] = [
+        {"date": "2026-01-01", "meals": ["Lunch"], "travelTime": "1h", "cost": 10, "sightseeing": "s", "hotelId": "h-o1"},
+        {"date": "2026-01-02", "meals": ["Lunch"], "travelTime": "1h", "cost": 10, "sightseeing": "s"},
+    ]
+    return row
+
+
+def test_day_hotel_updates_by_hotel_id_alias_and_recomputes(monkeypatch):
+    row = day_hotel_row()
+    saved = {}
+
+    async def fake_get_plan(plan_id):
+        return row
+
+    async def fake_update_plan(plan_id, plan):
+        saved["plan"] = plan
+        return {"id": plan_id, "plan": plan}
+
+    async def fake_apply(row_arg, hotel=None):
+        assert hotel is not None and hotel["offerId"] == "o1"
+        plan = Plan.model_validate(row_arg["plan"])
+        for day in plan.days:
+            day.route_status = "ready"
+        return plan
+
+    monkeypatch.setattr(main_module.repo, "get_plan", fake_get_plan)
+    monkeypatch.setattr(main_module.repo, "update_plan", fake_update_plan)
+    monkeypatch.setattr(main_module, "apply_hotel_routes", fake_apply)
+
+    res = client().post(
+        "/api/v1/plans/p1/day-hotel",
+        json={"date": "2026-01-02", "hotelId": "lp-two"},
+        headers=auth(),
+    )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["plan"]["days"][1]["hotelId"] == "lp-two"
+    assert all(day["routeStatus"] == "ready" for day in saved["plan"]["days"])
+
+
+def test_day_hotel_rejects_unknown_date_and_hotel(monkeypatch):
+    row = day_hotel_row()
+
+    async def fake_get_plan(plan_id):
+        return row
+
+    monkeypatch.setattr(main_module.repo, "get_plan", fake_get_plan)
+
+    res = client().post(
+        "/api/v1/plans/p1/day-hotel",
+        json={"date": "2026-02-02", "hotelId": "lp-two"},
+        headers=auth(),
+    )
+    assert res.status_code == 400
+    res = client().post(
+        "/api/v1/plans/p1/day-hotel",
+        json={"date": "2026-01-02", "hotelId": "not-a-hotel"},
+        headers=auth(),
+    )
+    assert res.status_code == 400
+
+
+def test_day_hotel_clear_and_route_failure_keeps_assignment(monkeypatch):
+    row = day_hotel_row()
+    saved = {}
+
+    async def fake_get_plan(plan_id):
+        return row
+
+    async def fake_update_plan(plan_id, plan):
+        saved["plan"] = plan
+        return {"id": plan_id, "plan": plan}
+
+    async def failing_apply(row_arg, hotel=None):
+        raise RuntimeError("routing down")
+
+    monkeypatch.setattr(main_module.repo, "get_plan", fake_get_plan)
+    monkeypatch.setattr(main_module.repo, "update_plan", fake_update_plan)
+    monkeypatch.setattr(main_module, "apply_hotel_routes", failing_apply)
+
+    res = client().post(
+        "/api/v1/plans/p1/day-hotel",
+        json={"date": "2026-01-01", "hotelId": "offer-long-2"},
+        headers=auth(),
+    )
+    assert res.status_code == 200, res.text
+    assert res.json()["plan"]["days"][0]["hotelId"] == "offer-long-2"
+
+    res = client().post(
+        "/api/v1/plans/p1/day-hotel",
+        json={"date": "2026-01-01", "hotelId": None},
+        headers=auth(),
+    )
+    assert res.status_code == 200, res.text
+    assert res.json()["plan"]["days"][0].get("hotelId") is None

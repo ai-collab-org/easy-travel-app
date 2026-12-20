@@ -53,6 +53,12 @@ export type PlanRow = {
   hotel: HotelSnapshot | null;
   hotels?: HotelSnapshot[] | null;
   chat?: ChatEntry[] | null;
+  status?: "draft" | "pending_approval" | "finalized";
+  approval_token?: string | null;
+  approval_requested_at?: string | null;
+  approval_decision?: "approved" | "rejected" | null;
+  approval_decided_at?: string | null;
+  approval_log?: unknown[];
 };
 
 export type ScreenState =

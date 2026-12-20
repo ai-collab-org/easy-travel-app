@@ -16,6 +16,9 @@ import {
 import { splitOccupancies } from "@/lib/input";
 import { formatMoney, isCurrency } from "@/lib/money";
 import {
+  dayRangeLabel,
+  daysForHotel,
+  groupOffersByPlace,
   hasBudget,
   inBudget,
   nearestOffers,
@@ -35,6 +38,29 @@ function timeOf(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
   return d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+}
+
+function dayMonth(iso: string): { day: string; month: string } | null {
+  const d = new Date(`${iso}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return null;
+  return {
+    day: d.toLocaleDateString("en-GB", { day: "numeric", timeZone: "UTC" }),
+    month: d.toLocaleDateString("en-GB", { month: "short", timeZone: "UTC" }),
+  };
+}
+
+function dateSpan(isoDates: string[]): string {
+  const parts = isoDates
+    .map(dayMonth)
+    .filter((part): part is { day: string; month: string } => part !== null);
+  if (parts.length === 0) return "";
+  const first = parts[0];
+  const last = parts[parts.length - 1];
+  if (parts.length === 1) return `${first.day} ${first.month}`;
+  if (first.month === last.month) {
+    return `${first.day}–${last.day} ${first.month}`;
+  }
+  return `${first.day} ${first.month} – ${last.day} ${last.month}`;
 }
 
 function taxesLine(hotel: HotelOffer | HotelSnapshot): string {
@@ -71,12 +97,19 @@ function HotelPhoto({ src, alt }: { src: string | null; alt: string }) {
   );
 }
 
-export default function HotelSection({ row }: { row: PlanRow }) {
+export default function HotelSection({
+  row,
+  onPlanUpdated,
+}: {
+  row: PlanRow;
+  onPlanUpdated?: (row: PlanRow) => void;
+}) {
   const router = useRouter();
-  const [offers, setOffers] = useState<HotelOffer[]>([]);
-  const [open, setOpen] = useState(!row.hotel);
+  const initialOffers = row.hotel_offers ?? [];
+  const [offers, setOffers] = useState<HotelOffer[]>(initialOffers);
+  const [open, setOpen] = useState(!row.hotel || initialOffers.length > 0);
   const [loading, setLoading] = useState(false);
-  const [searched, setSearched] = useState(false);
+  const [searched, setSearched] = useState(initialOffers.length > 0);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [verifying, setVerifying] = useState<string | null>(null);
@@ -142,7 +175,9 @@ export default function HotelSection({ row }: { row: PlanRow }) {
         currency: row.currency,
       });
       if (!result.ok) throw new Error(result.message);
-      setOffers(result.offers);
+      setOffers(
+        result.offers.map((offer) => ({ ...offer, place: offer.place ?? row.place })),
+      );
       setSearched(true);
       if (result.offers.length === 0) {
         setError("No hotels available for these dates. Try changing dates or rooms.");
@@ -212,9 +247,10 @@ export default function HotelSection({ row }: { row: PlanRow }) {
   }, [row.id]);
 
   useEffect(() => {
-    setOpen(!row.hotel);
-    setOffers([]);
-    setSearched(false);
+    const stored = row.hotel_offers ?? [];
+    setOpen(!row.hotel || stored.length > 0);
+    setOffers(stored);
+    setSearched(stored.length > 0);
     setShowAll(false);
     if (!row.hotel && !row.place_id) {
       setError(
@@ -254,6 +290,12 @@ export default function HotelSection({ row }: { row: PlanRow }) {
       setOpen(false);
       setBookingHotel(result.hotel);
       setBookingOpen(true);
+      onPlanUpdated?.({
+        ...row,
+        hotel: result.hotels[0] ?? result.hotel,
+        hotels: result.hotels,
+        plan: result.plan ?? row.plan,
+      });
       router.refresh();
     } catch {
       setError("Could not verify that price. Search again.");
@@ -264,6 +306,35 @@ export default function HotelSection({ row }: { row: PlanRow }) {
 
   const selectedList = row.hotels ?? (row.hotel ? [row.hotel] : []);
   const selected = selectedList[0] ?? null;
+  const groups = groupOffersByPlace(
+    visible,
+    row.plan.days,
+    selectedList,
+    row.place,
+  );
+  const datesForDays = (dayNumbers: number[]): string => {
+    const sorted = [...new Set(dayNumbers)].sort((a, b) => a - b);
+    const runs: number[][] = [];
+    for (const number of sorted) {
+      const last = runs[runs.length - 1];
+      if (last && number === last[last.length - 1] + 1) last.push(number);
+      else runs.push([number]);
+    }
+    return runs
+      .map((run) =>
+        dateSpan(
+          run
+            .map((number) => row.plan.days[number - 1]?.date)
+            .filter((date): date is string => Boolean(date)),
+        ),
+      )
+      .filter(Boolean)
+      .join(", ");
+  };
+  const daysForOffer = (offer: HotelOffer): string => {
+    const dayNumbers = daysForHotel(row.plan.days, offer);
+    return dayNumbers.map((number) => `Day ${number}`).join(", ");
+  };
 
   return (
     <section className="hotels" id="hotels" aria-labelledby="hotels-title">
@@ -271,7 +342,11 @@ export default function HotelSection({ row }: { row: PlanRow }) {
         <div>
           <p className="eyebrow">Stay</p>
           <h3 className="hotels-title" id="hotels-title">
-            {selected ? selected.name : "Choose your hotel"}
+            {selectedList.length > 1
+              ? `Your stays (${selectedList.length})`
+              : selected
+                ? selected.name
+                : "Choose your hotel"}
           </h3>
           <p className="hotels-sub">
             {row.start_date} → {row.end_date} · {summary}
@@ -300,100 +375,138 @@ export default function HotelSection({ row }: { row: PlanRow }) {
           {selectedList.map((h) => h.name).join(" · ")}
         </p>
       ) : null}
-      {selected ? (
-        <article className="hotel-selected">
-          <HotelPhoto
-            src={selected.photoUrl}
-            alt={`${selected.name} photo`}
-          />
-          <div className="hotel-selected-body">
-            <p className="hotel-name">{selected.name}</p>
-            <p className="hotel-meta">
-              {selected.stars ? `${selected.stars}★ · ` : ""}
-              {selected.rating ? `${selected.rating}/10 · ` : ""}
-              {selected.address}
-            </p>
-            <p className="hotel-room">{selected.roomName}</p>
-            <p className="hotel-price">
-              {formatMoney(selected.total, selected.currency)}
-              <span>
-                total for {selected.nights}{" "}
-                {selected.nights === 1 ? "night" : "nights"} · about{" "}
-                {formatMoney(selected.perNight, selected.currency)} per night ·{" "}
-                {selected.currency}
-              </span>
-            </p>
-            <p className="hotel-fine">{taxesLine(selected)}</p>
-            <p className="hotel-fine">
-              {selected.verifiedAt
-                ? `Price verified with the hotel at ${timeOf(selected.verifiedAt)}.`
-                : `Live price searched at ${timeOf(selected.searchedAt)}.`}
-            </p>
-            {SANDBOX ? (
-              <p className="hotel-sandbox">Sandbox rates — test bookings only</p>
-            ) : null}
-            {confirming ? (
-              <div className="hotel-booking">
-                <p className="hotel-booking-title">
-                  Payment authorized — confirming the booking with the hotel…
-                </p>
-              </div>
-            ) : null}
-            {booking ? (
-              <div className="hotel-booking">
-                <p className="hotel-booking-title">
-                  Booked · {booking.status}
-                  {booking.booking_id ? ` · ${booking.booking_id}` : ""}
-                </p>
-                <p className="hotel-fine">
-                  {booking.hotel_name ? `${booking.hotel_name} · ` : ""}
-                  {booking.checkin}
-                  {booking.checkout ? ` → ${booking.checkout}` : ""}
-                  {booking.price !== null && booking.currency
-                    ? ` · ${formatMoney(booking.price, isCurrency(booking.currency) ? booking.currency : "USD")}`
-                    : ""}
-                </p>
-                {emailSent ? (
-                  <p className="hotel-fine">Confirmation email sent to you.</p>
-                ) : null}
-              </div>
-            ) : null}
-            <div className="hotel-actions">
-              <button
-                type="button"
-                className="btn btn-ghost"
-                onClick={() =>
-                  setGallery({
-                    hotelId: selected.hotelId,
-                    roomId: selected.roomId,
-                    roomName: selected.roomName,
-                    hotelName: selected.name,
-                  })
-                }
-              >
-                View photos
-              </button>
-              {selected.verifiedAt && !booking ? (
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => {
-                    setBookingHotel(selected);
-                    setBookingOpen(true);
-                  }}
-                >
-                  Book this hotel
-                </button>
-              ) : selected.verifiedAt ? (
-                <span className="hotel-badge">Verified</span>
-              ) : (
-                <span className="hotel-badge hotel-badge-muted">
-                  Not verified yet
-                </span>
-              )}
-            </div>
-          </div>
-        </article>
+      {selectedList.length > 0 ? (
+        <div className="hotel-selected-stays">
+          {selectedList.map((hotel, index) => {
+            const cardBooking =
+              booking &&
+              (!booking.hotel_name || booking.hotel_name === hotel.name)
+                ? booking
+                : null;
+            const key =
+              hotel.offerId || hotel.hotelId || `${hotel.name}-${index}`;
+            const stayDays = daysForHotel(row.plan.days, hotel);
+            const stayPlace = hotel.place?.trim() || row.place;
+            const staySpan = datesForDays(stayDays);
+            const staySegment = stayDays.length
+              ? `${stayPlace} · ${dayRangeLabel(stayDays)}${staySpan ? ` (${staySpan})` : ""}`
+              : selectedList.length > 1
+                ? `${stayPlace} · Not assigned to days`
+                : stayPlace;
+            return (
+              <article className="hotel-selected" key={key}>
+                <HotelPhoto
+                  src={hotel.photoUrl}
+                  alt={`${hotel.name} photo`}
+                />
+                <div className="hotel-selected-body">
+                  <p className="hotel-stay-segment">{staySegment}</p>
+                  <p className="hotel-name">{hotel.name}</p>
+                  <p className="hotel-meta">
+                    {hotel.stars ? `${hotel.stars}★ · ` : ""}
+                    {hotel.rating ? `${hotel.rating}/10 · ` : ""}
+                    {hotel.address}
+                  </p>
+                  <p className="hotel-room">{hotel.roomName}</p>
+                  <p className="hotel-price">
+                    {formatMoney(hotel.total, hotel.currency)}
+                    <span>
+                      total for {hotel.nights}{" "}
+                      {hotel.nights === 1 ? "night" : "nights"} · about{" "}
+                      {formatMoney(hotel.perNight, hotel.currency)} per night ·{" "}
+                      {hotel.currency}
+                    </span>
+                  </p>
+                  <p className="hotel-fine">{taxesLine(hotel)}</p>
+                  <p className="hotel-fine">
+                    {hotel.verifiedAt
+                      ? `Price verified with the hotel at ${timeOf(hotel.verifiedAt)}.`
+                      : `Live price searched at ${timeOf(hotel.searchedAt)}.`}
+                  </p>
+                  {SANDBOX ? (
+                    <p className="hotel-sandbox">
+                      Sandbox rates — test bookings only
+                    </p>
+                  ) : null}
+                  {confirming ? (
+                    <div className="hotel-booking">
+                      <p className="hotel-booking-title">
+                        Payment authorized — confirming the booking with the
+                        hotel…
+                      </p>
+                    </div>
+                  ) : null}
+                  {cardBooking ? (
+                    <div className="hotel-booking">
+                      <p className="hotel-booking-title">
+                        Booked · {cardBooking.status}
+                        {cardBooking.booking_id
+                          ? ` · ${cardBooking.booking_id}`
+                          : ""}
+                      </p>
+                      <p className="hotel-fine">
+                        {cardBooking.hotel_name
+                          ? `${cardBooking.hotel_name} · `
+                          : ""}
+                        {cardBooking.checkin}
+                        {cardBooking.checkout
+                          ? ` → ${cardBooking.checkout}`
+                          : ""}
+                        {cardBooking.price !== null && cardBooking.currency
+                          ? ` · ${formatMoney(
+                              cardBooking.price,
+                              isCurrency(cardBooking.currency)
+                                ? cardBooking.currency
+                                : "USD",
+                            )}`
+                          : ""}
+                      </p>
+                      {emailSent ? (
+                        <p className="hotel-fine">
+                          Confirmation email sent to you.
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : null}
+                  <div className="hotel-actions">
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      onClick={() =>
+                        setGallery({
+                          hotelId: hotel.hotelId,
+                          roomId: hotel.roomId,
+                          roomName: hotel.roomName,
+                          hotelName: hotel.name,
+                        })
+                      }
+                    >
+                      View photos
+                    </button>
+                    {hotel.verifiedAt && !cardBooking ? (
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        onClick={() => {
+                          setBookingHotel(hotel);
+                          setBookingOpen(true);
+                        }}
+                      >
+                        Book this hotel
+                      </button>
+                    ) : hotel.verifiedAt ? (
+                      <span className="hotel-badge">Verified</span>
+                    ) : (
+                      <span className="hotel-badge hotel-badge-muted">
+                        Not verified yet
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
       ) : (
         <p className="hotels-sub">
           Prices are live from Nuitee. Selecting a hotel verifies the final
@@ -457,9 +570,34 @@ export default function HotelSection({ row }: { row: PlanRow }) {
             </div>
           ) : null}
 
-          {visible.length > 0 ? (
-            <ul className="hotel-list">
-              {visible.map((offer) => (
+          {groups.length > 0 ? (
+            <div className="hotel-groups">
+              {groups.map((group) => {
+                const span = datesForDays(group.days);
+                const dayLabel = dayRangeLabel(group.days);
+                const meta = dayLabel
+                  ? `${dayLabel}${span ? ` · ${span}` : ""}`
+                  : group.place === row.place.trim()
+                    ? "Your destination"
+                    : "Also searched for your trip";
+                return (
+                <section
+                  className="hotel-segment"
+                  key={group.place}
+                  aria-label={`Hotels in ${group.place}`}
+                >
+                  <header className="hotel-segment-head">
+                    <div>
+                      <h4 className="hotel-group-title">{group.place}</h4>
+                      <p className="hotel-group-meta">{meta}</p>
+                    </div>
+                    <span className="hotel-group-count">
+                      {group.offers.length}{" "}
+                      {group.offers.length === 1 ? "offer" : "offers"}
+                    </span>
+                  </header>
+                  <ul className="hotel-list">
+              {group.offers.map((offer) => (
                 <li key={offer.offerId} className="hotel-card">
                   <HotelPhoto
                     src={offer.photoUrl}
@@ -503,6 +641,11 @@ export default function HotelSection({ row }: { row: PlanRow }) {
                         Outside your range
                       </p>
                     ) : null}
+                    {daysForOffer(offer) ? (
+                      <p className="hotel-badge hotel-badge-value">
+                        Assigned to {daysForOffer(offer)}
+                      </p>
+                    ) : null}
                     <div className="hotel-actions">
                       <button
                         type="button"
@@ -526,13 +669,17 @@ export default function HotelSection({ row }: { row: PlanRow }) {
                       >
                         {verifying === offer.offerId
                           ? "Verifying price…"
-                          : "Select & book"}
+                          : "Select & verify"}
                       </button>
                     </div>
                   </div>
                 </li>
               ))}
-            </ul>
+                  </ul>
+                </section>
+                );
+              })}
+            </div>
           ) : null}
         </div>
       ) : null}

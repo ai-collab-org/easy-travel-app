@@ -28,6 +28,7 @@ class Settings:
     stripe_secret_key = env("STRIPE_SECRET_KEY")
     app_base_url = env("APP_BASE_URL")
     internal_token = env("INTERNAL_API_TOKEN")
+    approver_email = env("APPROVER_EMAIL")
     cors_origins = [o.strip() for o in env("CORS_ORIGINS").split(",") if o.strip()]
     sandbox = hotel_api_key.startswith("sand_")
 

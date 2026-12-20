@@ -117,8 +117,6 @@ def _filter_locations(
             continue
         seen.add(key)
         results.append(location)
-        if len(results) == 8:
-            break
     return results
 
 

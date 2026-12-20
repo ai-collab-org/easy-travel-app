@@ -56,16 +56,17 @@ async def apply_hotel_routes(row: dict, hotel: dict | None = None) -> Plan:
                 day.route_url = None
         else:
             if hotel is None:
-                hotel = row.get("hotel")
+                selected = selected_hotels(row)
+                hotel = row.get("hotel") or (selected[0] if selected else None)
             hotel_by_day_id: dict[str, HotelOffer] = {}
             for selected in selected_hotels(row):
                 try:
                     offer = HotelOffer.model_validate(selected)
                 except Exception:
                     continue
-                key = offer.offer_id or offer.hotel_id
-                if key:
-                    hotel_by_day_id[key] = offer
+                for key in (offer.offer_id, offer.hotel_id):
+                    if key:
+                        hotel_by_day_id[key] = offer
             await route_plan(
                 plan,
                 origin=origin,

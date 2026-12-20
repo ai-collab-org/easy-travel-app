@@ -1,15 +1,18 @@
 from __future__ import annotations
 
+import secrets
 from datetime import datetime, timezone
 from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
+from .approval import decision_page, send_approval_email
+from .preview import plan_preview_html
 from .config import settings
-from .models import CheckoutCompleteRequest, CheckoutRequest, CreatePlanRequest, EmailExportRequest, HotelOffer, HotelSearchRequest, HotelSnapshot, RefineRequest
+from .models import CheckoutCompleteRequest, CheckoutRequest, CreatePlanRequest, DayHotelRequest, EmailExportRequest, HotelOffer, HotelSearchRequest, HotelSnapshot, Plan, RefineRequest
 from .plan_service import suggest_places, split_occupancies
 from .nuitee import book, hotel_coordinates, hotel_photos, prebook, search_offers
 from .agent import run_agent, run_agent_stream
-from .hotels import selected_hotels, validate_hotel_assignment
+from .hotels import resolve_hotel_reference, selected_hotels, validate_hotel_assignment
 from .refine import refine_plan
 from .repo import repo
 from .exports import build_pdf, build_xlsx, filename
@@ -40,7 +43,16 @@ async def http_error(_request: Request, exc: HTTPException):
 @app.middleware("http")
 async def service_token(request: Request, call_next):
     path = request.url.path
-    if path.startswith("/api/v1") and path not in ("/api/v1/health",):
+    if (
+        path.startswith("/api/v1")
+        and path not in ("/api/v1/health",)
+        and not path.startswith("/api/v1/approval/")
+        and not (
+            path.startswith("/api/v1/plans/")
+            and path.endswith("/preview")
+            and len(path.strip("/").split("/")) == 5
+        )
+    ):
         if not settings.internal_token or request.headers.get("X-Internal-Token") != settings.internal_token:
             return JSONResponse(
                 {"error": {"code": "401", "message": "Unauthorized."}}, status_code=401
@@ -97,6 +109,92 @@ async def plan(plan_id: str):
     return await repo.get_plan(plan_id)
 
 
+async def _approval_decision(token: str, decision: str) -> HTMLResponse:
+    row = await repo.get_plan_by_token(token)
+    if row is None or row.get("status") != "pending_approval":
+        return decision_page(
+            "This approval link is no longer valid. The plan is not waiting for approval."
+        )
+    try:
+        await repo.decide_plan_approval(row["id"], decision)
+    except HTTPException as exc:
+        if exc.status_code == 409:
+            return decision_page(
+                "This approval link is no longer valid. The plan is not waiting for approval."
+            )
+        raise
+    if decision == "approved":
+        message = (
+            "The plan is approved. Its status is now finalized; "
+            "the PDF download is enabled."
+        )
+    else:
+        message = (
+            "The plan was rejected. The plan stays a draft; "
+            "the PDF download stays disabled until a new approval is requested."
+        )
+    return decision_page(message)
+
+
+@app.get("/api/v1/plans/{plan_id}/preview")
+async def plan_preview(plan_id: str):
+    row = await repo.get_plan(plan_id)
+    return HTMLResponse(plan_preview_html(row))
+
+
+@app.get("/api/v1/approval/approve/{token}")
+async def approval_approve(token: str):
+    return await _approval_decision(token, "approved")
+
+
+@app.get("/api/v1/approval/reject/{token}")
+async def approval_reject(token: str):
+    return await _approval_decision(token, "rejected")
+
+
+@app.post("/api/v1/plans/{plan_id}/approval-request")
+async def request_approval(plan_id: str, request: Request):
+    if not settings.approver_email:
+        raise HTTPException(
+            500,
+            "APPROVER_EMAIL is not configured on the backend. Set it in backend/.env.",
+        )
+    row = await repo.get_plan(plan_id)
+    if row is None:
+        raise HTTPException(404, "Plan not found.")
+    status = row.get("status")
+    if status not in ("draft", "pending_approval"):
+        raise HTTPException(
+            409,
+            f"This plan cannot request approval (status: {status}).",
+        )
+    token = secrets.token_urlsafe(32)
+    base = public_base_url(request)
+    approve_url = f"{base}/api/backend/approval/approve/{token}"
+    reject_url = f"{base}/api/backend/approval/reject/{token}"
+    view_url = f"{base}/api/backend/plans/{plan_id}/preview"
+    await repo.set_plan_approval_request(plan_id, token)
+    try:
+        await send_approval_email(
+            settings.approver_email,
+            row.get("place") or "your trip",
+            row.get("start_date") or "",
+            row.get("end_date") or "",
+            approve_url,
+            reject_url,
+            view_url,
+        )
+    except HTTPException:
+        await repo.reset_plan_approval(plan_id)
+        raise
+    return {
+        "ok": True,
+        "status": "pending_approval",
+        "approver": settings.approver_email,
+        "plan": row.get("id"),
+    }
+
+
 @app.post("/api/v1/plans/stream")
 async def create_stream(req: CreatePlanRequest):
     return StreamingResponse(
@@ -150,6 +248,8 @@ async def photos(hotel_id: str):
 @app.post("/api/v1/plans/{plan_id}/hotel")
 async def select_hotel(plan_id: str, offer: HotelOffer):
     row = await repo.get_plan(plan_id)
+    if row is not None and row.get("status") == "finalized":
+        row = await repo.reset_plan_approval(plan_id)
     validate_hotel_assignment(row)
     _, summary = split_occupancies(
         int(row.get("adults") or 0),
@@ -210,7 +310,7 @@ async def select_hotel(plan_id: str, offer: HotelOffer):
     validate_hotel_assignment(row)
     await repo.update_hotels(plan_id, hotels)
     await repo.update_hotel(plan_id, row["hotel"])
-    plan = await apply_hotel_routes(row, snapshot)
+    plan = await apply_hotel_routes(row, row.get("hotel") or snapshot)
     await repo.update_plan(plan_id, plan.model_dump(by_alias=True))
     return {
         "hotel": HotelSnapshot.model_validate(row["hotel"]).model_dump(by_alias=True),
@@ -219,6 +319,36 @@ async def select_hotel(plan_id: str, offer: HotelOffer):
         ],
         "plan": plan.model_dump(by_alias=True),
     }
+
+
+@app.post("/api/v1/plans/{plan_id}/day-hotel")
+async def set_day_hotel(plan_id: str, req: DayHotelRequest):
+    row = await repo.get_plan(plan_id)
+    if row is not None and row.get("status") == "finalized":
+        row = await repo.reset_plan_approval(plan_id)
+    try:
+        plan = Plan.model_validate(row.get("plan") or {})
+    except Exception as exc:
+        raise HTTPException(400, "The stored plan is invalid.") from exc
+    day = next((item for item in plan.days if item.date == req.date), None)
+    if day is None:
+        raise HTTPException(400, "That date is not in this plan.")
+    reference = (req.hotel_id or "").strip() or None
+    if reference is not None and resolve_hotel_reference(row, reference) is None:
+        raise HTTPException(400, "That hotel is not available for this plan.")
+    day.hotel_id = reference
+    row["plan"] = plan.model_dump(by_alias=True)
+    selected = selected_hotels(row)
+    if selected:
+        try:
+            routed = await apply_hotel_routes(row, selected[0])
+            row["plan"] = routed.model_dump(by_alias=True)
+        except Exception:
+            pass
+    saved = await repo.update_plan(plan_id, row["plan"])
+    if isinstance(saved, dict) and saved.get("plan") is not None:
+        return {**row, **saved}
+    return row
 
 
 def _booking_doc(plan_id, row, hotel, prebook_id, holder, guests, result):
@@ -334,6 +464,11 @@ async def get_booking(plan_id: str):
 @app.post("/api/v1/plans/{plan_id}/email")
 async def email_export(plan_id: str, req: EmailExportRequest):
     row = await repo.get_plan(plan_id)
+    if row.get("status") != "finalized":
+        raise HTTPException(
+            409,
+            "This plan is not finalized. The email send is available only after the approver approves the plan.",
+        )
     if req.format == "xlsx":
         data = build_xlsx(row)
         name = filename(row, "xlsx")
@@ -368,6 +503,11 @@ async def export_xlsx(plan_id: str):
 @app.get("/api/v1/plans/{plan_id}/exports/pdf")
 async def export_pdf(plan_id: str):
     row = await repo.get_plan(plan_id)
+    if row.get("status") != "finalized":
+        raise HTTPException(
+            409,
+            "This plan is not finalized. The PDF download is available only after the approver approves the plan.",
+        )
     data = build_pdf(row)
     return Response(
         content=data,

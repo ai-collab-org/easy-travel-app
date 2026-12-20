@@ -1,5 +1,9 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { apiFetchPlanRow, apiRequestApproval, apiSetDayHotel } from "@/lib/api";
 import { WEATHER_MISSING, type Day, type RoutePoint } from "@/lib/plan";
-import type { HotelSnapshot } from "@/lib/hotel";
+import type { HotelOffer, HotelSnapshot } from "@/lib/hotel";
 import { countryName, interestLabel } from "@/lib/options";
 import { formatMoney } from "@/lib/money";
 import type { PlanRow } from "@/lib/screen";
@@ -103,19 +107,143 @@ function travellerText(row: PlanRow): string {
   }`;
 }
 
+type HotelChoice = {
+  value: string;
+  offerId: string;
+  hotelId: string;
+  name: string;
+  place: string | null;
+  selected: boolean;
+};
+
 export default function PlanView({
   row,
   onPlanRefined,
+  onRowUpdated,
 }: {
   row: PlanRow;
   onPlanRefined?: (row: PlanRow) => void;
+  onRowUpdated?: (row: PlanRow) => void;
 }) {
+  const [daySaving, setDaySaving] = useState<string | null>(null);
+  const [dayError, setDayError] = useState<string | null>(null);
+  const [approvalBusy, setApprovalBusy] = useState(false);
+  const [approvalMessage, setApprovalMessage] = useState<string | null>(null);
   const firstNull = row.plan.days.findIndex((d) => d.weather === null);
   const selectedHotels = row.hotels ?? (row.hotel ? [row.hotel] : []);
-  const hotelById = new Map<string, HotelSnapshot>();
-  for (const hotel of selectedHotels) {
-    if (hotel.offerId) hotelById.set(hotel.offerId, hotel);
-    if (hotel.hotelId) hotelById.set(hotel.hotelId, hotel);
+  const hotelChoices: HotelChoice[] = [];
+  const seenOfferIds = new Set<string>();
+  const seenHotelIds = new Set<string>();
+  const addChoice = (item: HotelOffer | HotelSnapshot, selected: boolean) => {
+    const offerId = item.offerId || "";
+    const hotelId = item.hotelId || "";
+    if (offerId && seenOfferIds.has(offerId)) return;
+    if (hotelId && seenHotelIds.has(hotelId)) return;
+    if (offerId) seenOfferIds.add(offerId);
+    if (hotelId) seenHotelIds.add(hotelId);
+    hotelChoices.push({
+      value: offerId || hotelId,
+      offerId,
+      hotelId,
+      name: item.name,
+      place: item.place ?? null,
+      selected,
+    });
+  };
+  for (const hotel of selectedHotels) addChoice(hotel, true);
+  for (const offer of row.hotel_offers ?? []) addChoice(offer, false);
+  const hotelForDay = (hotelId: string | null | undefined) =>
+    hotelId
+      ? hotelChoices.find(
+          (choice) => choice.offerId === hotelId || choice.hotelId === hotelId,
+        )
+      : undefined;
+  const placeGroups: { place: string; choices: HotelChoice[] }[] = [];
+  const choicesByPlace = new Map<string, HotelChoice[]>();
+  for (const choice of hotelChoices) {
+    const place = choice.place?.trim() || row.place;
+    const existing = choicesByPlace.get(place);
+    if (existing) {
+      existing.push(choice);
+    } else {
+      const created = [choice];
+      choicesByPlace.set(place, created);
+      placeGroups.push({ place, choices: created });
+    }
+  }
+  const planStatus = row.status ?? "draft";
+  const statusText =
+    planStatus === "finalized"
+      ? "finalized (PDF available)"
+      : planStatus === "pending_approval"
+        ? "pending_approval (awaiting the approver)"
+        : "draft (request approval to enable the PDF)";
+
+  useEffect(() => {
+    if (planStatus !== "draft" && planStatus !== "pending_approval") return;
+    const interval = setInterval(async () => {
+      const result = await apiFetchPlanRow(row.id);
+      if (!result.ok) return;
+      const fresh = result.row as Partial<PlanRow>;
+      if (fresh.status && fresh.status !== planStatus) {
+        onRowUpdated?.({
+          ...row,
+          ...fresh,
+          status: fresh.status,
+          approval_token: fresh.approval_token ?? null,
+          approval_requested_at: fresh.approval_requested_at ?? null,
+          approval_decision: fresh.approval_decision ?? null,
+          approval_decided_at: fresh.approval_decided_at ?? null,
+          approval_log: fresh.approval_log ?? [],
+        } as PlanRow);
+      }
+    }, 5000);
+    return () => clearInterval(interval);
+  }, [row.id, planStatus, onRowUpdated, row]);
+  async function requestApproval() {
+    setApprovalBusy(true);
+    setApprovalMessage(null);
+    try {
+      const result = await apiRequestApproval(row.id);
+      if (!result.ok) {
+        setApprovalMessage(result.message);
+        return;
+      }
+      setApprovalMessage(
+        "Approval requested. The approver will get an email with links to approve or reject.",
+      );
+      onRowUpdated?.({
+        ...row,
+        status: "pending_approval",
+        approval_token: row.approval_token ?? "pending",
+        approval_requested_at:
+          row.approval_requested_at ??
+          new Date().toISOString(),
+        approval_log: [...(row.approval_log ?? []), { requested_at: new Date().toISOString() }],
+      } as PlanRow);
+    } finally {
+      setApprovalBusy(false);
+    }
+  }
+
+  const destinationName = row.place.trim();
+  placeGroups.sort((a, b) => {
+    if (a.place === destinationName && b.place !== destinationName) return -1;
+    if (b.place === destinationName && a.place !== destinationName) return 1;
+    return 0;
+  });
+
+  async function changeDayHotel(date: string, hotelId: string) {
+    setDaySaving(date);
+    setDayError(null);
+    const result = await apiSetDayHotel(row.id, date, hotelId || null);
+    setDaySaving(null);
+    if (!result.ok) {
+      setDayError(result.message);
+      return;
+    }
+    if (onRowUpdated) onRowUpdated(result.row);
+    else onPlanRefined?.(result.row);
   }
   const boundary = firstNull > 0 ? row.plan.days[firstNull - 1].date : null;
   const interests = row.preferences?.interests ?? [];
@@ -167,6 +295,9 @@ export default function PlanView({
               : "No specific interests"}
             {pace ? ` · ${pace} pace` : ""}
           </p>
+          <p className="plan-meta">
+            <strong>Status:</strong> {statusText}
+          </p>
           {row.budget_min !== null || row.budget_max !== null ? (
             <p className="plan-meta">
               Nightly budget:{" "}
@@ -181,17 +312,51 @@ export default function PlanView({
             </p>
           ) : null}
         </div>
-        <DownloadButtons planId={row.id} plan={row.plan} placeName={row.place} />
+        <DownloadButtons
+          planId={row.id}
+          plan={row.plan}
+          placeName={row.place}
+          planStatus={planStatus}
+          actions={
+            planStatus === "draft" || planStatus === "pending_approval" ? (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={approvalBusy}
+                onClick={() => void requestApproval()}
+              >
+                {approvalBusy ? "Requesting…" : "Request approval"}
+              </button>
+            ) : null
+          }
+        />
+        {approvalMessage ? (
+          <p className="form-notice" role="status">
+            {approvalMessage}
+          </p>
+        ) : null}
       </div>
       </aside>
 
       <div className="plan-main">
       <p className="plan-summary">{row.plan.summary}</p>
 
-      <HotelSection key={row.id} row={clientRow} />
+      <HotelSection
+        key={row.id}
+        row={clientRow}
+        onPlanUpdated={onRowUpdated ?? onPlanRefined}
+      />
+
+      {dayError ? (
+        <p className="form-error" role="alert">
+          {dayError}
+        </p>
+      ) : null}
 
       <div className="days">
-        {row.plan.days.map((day, i) => (
+        {row.plan.days.map((day, i) => {
+          const assigned = hotelForDay(day.hotelId);
+          return (
           <article className="day" key={day.date}>
             <div className="day-rail">
               <span className="day-num">{String(i + 1).padStart(2, "0")}</span>
@@ -199,12 +364,51 @@ export default function PlanView({
             </div>
 
             <div className="day-body">
-              {day.hotelId ? (
+              <div className="day-stay">
                 <p className="day-hotel">
-                  Stay at{" "}
-                  {hotelById.get(day.hotelId)?.name ?? "the assigned hotel"}
+                  {day.hotelId ? (
+                    assigned ? (
+                      <>
+                        Stay at {assigned.name}
+                        {!assigned.selected ? (
+                          <span className="hotel-badge hotel-badge-muted">
+                            Not selected yet
+                          </span>
+                        ) : null}
+                      </>
+                    ) : (
+                      "Hotel not selected yet"
+                    )
+                  ) : (
+                    "No hotel assigned"
+                  )}
                 </p>
-              ) : null}
+                <label className="day-hotel-picker">
+                  <span className="label">Hotel for this day</span>
+                  <select
+                    value={assigned?.value ?? ""}
+                    onChange={(event) =>
+                      void changeDayHotel(day.date, event.target.value)
+                    }
+                    disabled={daySaving === day.date}
+                    aria-label={`Hotel for ${prettyDate(day.date)}`}
+                  >
+                    <option value="">No hotel assigned</option>
+                    {placeGroups.map((group) => (
+                      <optgroup key={group.place} label={group.place}>
+                        {group.choices.map((choice) => (
+                          <option key={choice.value} value={choice.value}>
+                            {choice.name}
+                            {choice.selected
+                              ? " (selected)"
+                              : " (not selected yet)"}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
+                  </select>
+                </label>
+              </div>
               {boundary && i === firstNull ? (
                 <p className="weather-boundary">
                   Live weather stops after {prettyDate(boundary, true)}. The rest
@@ -292,7 +496,8 @@ export default function PlanView({
               </div>
             </div>
           </article>
-        ))}
+          );
+        })}
       </div>
 
       {row.agent_trace?.length ? (

@@ -677,3 +677,63 @@ The refactor of the `select_hotel` route tail into `apply_hotel_routes` (new `ba
 
 - `app/page.tsx` `Earlier plans` nav now lists only the earliest row per `place` via the new `earliestPlansPerPlace` helper (`lib/screen.ts`); `resolveScreen` still returns all rows so `?plan=<id>` lookups for refined versions keep working. Frontend typecheck clean, `npm test` 61/61 pass, `npm run build` compiled.
 - `components/HotelSection.tsx` no longer auto-searches when a plan has a destination but no stored offers; search results start empty until the user clicks "Search hotels".
+
+## Zero state on load/refresh (19 Dec)
+
+- `components/HomeClient.tsx` now renders a dedicated zero state (`No plan loaded yet`) in the plan area whenever no plan is selected, so loading the app URL or refreshing clears plan/search results and leaves only the `Earlier plans` list below the form.
+- `app/globals.css` adds `.plan-zero`, `.plan-zero-title`, `.plan-zero-body` styles using the existing palette.
+- Evidence: `npm test` -> 61 passed / 0 failed; `npm run typecheck` clean; `npm run build` compiled. Playwright on `http://127.0.0.1:3000/` -> initial `zeroState: 1`, `planTitle: 0`, `hotelCards: 0`, `earlierChips: 3`; after selecting an earlier plan `planTitle: "Siliguri, India"`, URL stays `/`; after reload -> `zeroState: 1`, `planTitle: 0`, `hotelCards: 0`, `earlierChips: 3`. 375px viewport -> `overflow: false`.
+
+## Phase J — multi-hotel selection through chat (19 Dec 2026, implemented locally)
+
+- Backend: `hotels.py` resolves both `offerId`/`hotelId` aliases, merges offers deduplicated by `(offerId, hotelId)` and preserves selected hotels, offers and unchanged day assignments during refinement; `agent.py` tags offers with searched `place`, exposes both IDs to the model and includes hotel context in refinement; `refine.py` context includes selected hotels/offers/day assignments, assistant summary names hotels found for an additional place and points to the Hotels section; `main.py` adds `POST /api/v1/plans/{id}/day-hotel` (validates date + offer/hotel alias, persists assignment, recomputes routes, keeps assignment if routing fails); `apply_routes.py` maps both ID aliases and defaults unassigned days to the first selected hotel. `models.py` adds `place` to offers and `DayHotelRequest`.
+- Frontend: `HotelSection` seeds offers from `row.hotel_offers`, groups them by searched place with day-assignment badges, exposes **Select & verify** for every offer (zero state on load/refresh remains); `PlanView` resolves day hotels from selected hotels + offers by either ID, shows "Not selected yet"/"No hotel assigned", and provides a per-day picker calling `apiSetDayHotel`; `PlanChat` links assistant replies mentioning the Hotels section to `#hotels`; `HomeClient` updates the active row in place for hotel verification/day changes without scrolling; `lib/api.ts` adds `apiSetDayHotel` and returns `plan` from `apiVerifyHotel`.
+- Evidence: backend `pytest -q` -> `57 passed, 2 failed` (the 2 failures are the pre-existing OSRM mock tests in `test_routing.py` unchanged from baseline); `npm test` -> 61/61; `npm run typecheck` clean; `npm run build` compiled. Local backend day-hotel invalid requests returned `unknown date: 400`, `unknown hotel: 400` without mutation.
+- Playwright against local production build (with read-only plan fixture/proxy for place-tagged saved plan, mocks for mutation endpoints): initial `zeroState: 1`, `planTitle: 0`; opening plan showed `Siliguri · 8 offers` + `Digha · 4 offers` groups, 12 offer cards including `Le Roi Digha`; day labels resolved to `Stay at Le Roi Digha` with `Not selected yet` until selected; selecting Le Roi Digha called verify with its `offerId` and updated `Selected stays: Sunhill Portico · Le Roi Digha` with the badge cleared; per-day picker called day-hotel for `2026-12-28` and updated the day; reload returned `zeroState: 1`, `planTitle: 0`, `offerCards: 0`; 375px `overflow: false` and picker width 235 px. Live deployment not performed (local only).
+
+#### Follow-up fix — Stay section updates with 2nd hotel (19 Dec 2026)
+
+- `components/HotelSection.tsx` now renders one `.hotel-selected` card per hotel in `row.hotels` (heading `Your stays (N)` when more than one), instead of only showing the first selected hotel; added `.hotel-selected-stays` grid styling in `app/globals.css`.
+- Evidence: `npm test` 61/61, `npm run typecheck` clean, `npm run build` compiled. Playwright after selecting Le Roi Digha on the local build: `stayHeading: "Your stays (2)"`, `selectedCards: ["Sunhill Portico", "Le Roi Digha"]`, `selectedStays: "Selected stays: Sunhill Portico · Le Roi Digha"`, day hotel badge cleared, refresh returns zero state, 375px overflow false.
+
+#### Follow-up fix — Darjeeling hotels not showing after chat request (19 Dec 2026)
+
+- Root cause: the local backend on port 8000 was a stale process started at 12:00, before the Phase J backend changes; plans created through it stored untagged `hotel_offers` (no `place`) and old summaries, so the UI grouped all offers under Siliguri. Restarted port 8000 with the current backend code (persistent process).
+- Also strengthened the agent prompts: refinements that name a hotel/stay place other than the destination must call `search_hotels(place=...)` before writing the plan (the model had skipped the tool and reused old offers). `refine_plan` now returns the updated `chat` array in the response (previously the persisted chat existed only in the DB).
+- Also updated `merge_offers`: legacy untagged offers are replaced by fresh tagged offers for the same `(hotelId, roomName)`, so re-refining an old plan does not duplicate Darjeeling hotels under the main Siliguri group.
+- Evidence: real local refine via `POST /api/backend/plans/9c0308d3-.../refine` with "help me search hotel in darjeeling" -> HTTP 200 (after one upstream model 503 retry); trace `[resolve_place ok, get_weather ok, search_hotels ok "found 5 hotels in Darjeeling"]`; chat assistant summary named Villa Everest, Sterling Darjeeling, Sinclairs Darjeeling, Summit Hermon Hotel & Spa, Yashshree Mall Road Darjeeling and pointed to Hotels section; offers tagged `place: "Darjeeling"` (5) with selected hotel `The Cindrella Hotel` preserved. Applying the updated merge to that row's legacy+Darjeeling offers -> `merged 12`, places `{'(none)': 7, 'Darjeeling': 5}`, duplicate hotelIds none. Backend `pytest -q` -> `58 passed, 2 failed` (pre-existing `test_routing.py` OSRM mock failures).
+
+#### Follow-up fix — PDF/XLSX include all selected hotels (19 Dec 2026)
+
+- `backend/app/exports.py` PDF builder now renders a full card for every hotel in `selected_hotels(row)` under **Your hotels** (name, stars/rating, wrapped address, room, total/per-night, verification status, photo or placeholder, plus assigned stay days) with proper page breaks instead of the old partial second-hotel line; day sections now show `Stay: <hotel>` / `Stay: <hotel> (not selected yet)`. XLSX layout now computes the note/table row offsets from the number of hotel lines so multiple hotels do not overwrite the daily table.
+- Evidence: `backend pytest -q` -> `59 passed, 2 failed` (pre-existing `test_routing.py` OSRM mock tests); new `test_exports_include_all_selected_hotels` passes. Restarted local backend `:8000`. Real plan `a6f57718-...` PDF export (HTTP 200) decoded text contains `Your hotels`, `The Cindrella Hotel` (`Room: Executive King Room - Smoking`, `Stay on: Day 1..., Day 4..., Day 5...`), `Summit Hermon Hotel & Spa` (`Room: Double Deluxe`, `Stay on: Day 2..., Day 3...`), plus per-day `Stay:` lines; XLSX export shows `Hotel: The Cindrella Hotel` and `Hotel: Summit Hermon Hotel & Spa`.
+
+## Status per part — 20 Dec 2026 (plan approval)
+
+**Plan approval backend:** DONE
+  evidence: `curl http://127.0.0.1:8000/api/v1/approval/approve/unknown-token` → `200` HTML ("This approval link is no longer valid…"); backend pytest: `tests/test_approval.py` 8 passed, full suite 72 passed / 2 pre-existing respx `test_routing` failures; `npm test` → 65/65; `npm run typecheck` clean.
+  DB migration applied via supabase_execute_sql: `plans.status`, `approval_token`, `approval_requested_at`, `approval_decision`, `approval_decided_at`, `approval_log`, index `plans_approval_token_idx`, check constraint; 144 existing rows backfilled `status='finalized'`, `approval_decision='approved'`.
+
+**Export gating:** DONE
+  evidence: `GET /api/v1/plans/{id}/exports/pdf` with a draft row (monkeypatched repo) → `409` with "This plan is not finalized…"; `POST .../email` with `format=pdf` on a draft → 409; xlsx export and KML remain ungated (tests + code review).
+
+**Reset on content change:** DONE
+  evidence: `select_hotel` and `set_day_hotel` call `repo.reset_plan_approval(plan_id)` when the row status is `finalized`; code: backend/app/main.py around the `row = await repo.get_plan(plan_id)` in those handlers.
+
+**Frontend gating:** DONE
+  evidence: `lib/screen.ts` PlanRow gained `status`, `approval_token`, `approval_requested_at`, `approval_decision`, `approval_decided_at`, `approval_log`; `lib/api.ts` added `apiRequestApproval`; `components/DownloadButtons.tsx` renders the PDF link disabled (no href) and drops the PDF option in the email format select unless `planStatus === "finalized"`; `components/PlanView.tsx` shows the plan status line and a "Request approval" button for draft/pending_approval.
+
+**Supply item resolved:** `APPROVER_EMAIL=prasenjit.evercool@gmail.com` was added to `backend/.env` and the backend was restarted; `settings.approver_email` now prints the approver address (verified via `.venv/bin/python -c "from app.config import settings; print(settings.approver_email)"`).
+
+**Auto-enable after approval:** DONE
+  evidence: new `apiFetchPlanRow` in `lib/api.ts` (BFF `GET /api/backend/plans/{id}`); `PlanView` polls the plan row every 5 s while the status is `draft` or `pending_approval`; on a status change (approve → `finalized`) it calls `onRowUpdated` with the fresh row, so the gated PDF download button enables without a page refresh. `npm test` 65/65; `npm run typecheck` clean.
+
+**UI corrections and approver plan view:** DONE
+  evidence: "Request approval" button moved into the download button row via new `actions` prop on `components/DownloadButtons.tsx`; status line in `components/PlanView.tsx` now renders `<p class="plan-meta"><strong>Status:</strong> …</p>`. New public endpoint `GET /api/v1/plans/{id}/preview` (exempt from the internal-token middleware) renders a read-only HTML plan page via `backend/app/preview.py`; the approval email adds "Open the plan before deciding:" with the link `{base}/api/backend/plans/{id}/preview. Verified: `curl` without token → `200` HTML; backend pytest 73 passed / 2 pre-existing respx routing failures; `npm test` 65/65; typecheck clean.
+
+**Email send gated on finalized:** DONE
+  evidence: `components/DownloadButtons.tsx` now renders the "Send to my email" button only when `planStatus === "finalized"`; backend `email_export` returns 409 unless the plan is finalized (new test `test_email_export_requires_finalized`, 10/10 in test_approval.py). PRD/TECH-STACK wording updated: only the Excel download is ungated.
+
+**Prod URL in approval email:** DONE
+  evidence: `backend/.env` now has `APP_BASE_URL=https://travio-app-steel.vercel.app`; verified via `.venv/bin/python -c "…from app.config import settings; print(settings.app_base_url)"` → `https://travio-app-steel.vercel.app`; `public_base_url(FakeReq())` → same. Backend restarted, health 200.
+  Note: the deployed backend must also have `APP_BASE_URL` set in its environment (Vercel/Render env vars), otherwise links fall back to the request origin.

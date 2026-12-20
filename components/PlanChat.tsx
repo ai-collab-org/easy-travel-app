@@ -22,7 +22,18 @@ function ChatTranscript({ messages }: { messages: ChatEntry[] }) {
           <span className="chat-msg-role">
             {entry.role === "user" ? "You" : "Travio"}
           </span>
-          <span className="chat-msg-text">{entry.text}</span>
+          <span className="chat-msg-text">
+            {entry.text}
+            {entry.role === "assistant" &&
+            /Hotels section/i.test(entry.text) ? (
+              <>
+                {" "}
+                <a className="chat-msg-link" href="#hotels">
+                  Open Hotels section
+                </a>
+              </>
+            ) : null}
+          </span>
         </li>
       ))}
     </ul>

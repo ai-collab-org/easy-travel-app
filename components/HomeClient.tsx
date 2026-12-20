@@ -38,13 +38,31 @@ export default function HomeClient({ initialRows }: { initialRows: PlanRow[] }) 
     scrollToPlan(row.id);
   }
 
+  function updateRow(row: PlanRow) {
+    setRows((prev) => prev.map((item) => (item.id === row.id ? row : item)));
+  }
+
   return (
     <>
       <PlanForm onPlanReady={select} />
 
       {selected ? (
-        <PlanView row={selected} onPlanRefined={select} key={selected.id} />
-      ) : null}
+        <PlanView
+          row={selected}
+          onPlanRefined={select}
+          onRowUpdated={updateRow}
+          key={selected.id}
+        />
+      ) : (
+        <section className="plan-zero" id="plan" aria-label="Plan results">
+          <p className="eyebrow">Your itinerary</p>
+          <h2 className="plan-zero-title">No plan loaded yet</h2>
+          <p className="plan-zero-body">
+            Search results are cleared when the app loads or refreshes. Build
+            a new trip above, or open an earlier plan from the list below.
+          </p>
+        </section>
+      )}
 
       {rows.length > 0 ? (
         <nav className="recent" aria-label="Earlier plans">

@@ -1,8 +1,8 @@
 # TECH-STACK-WITH-PYTHON — Travio
 
-**Status:** DRAFT, v8 · Written 3 December 2026 · Updated 13 December 2026 · Inputs: `PRD.md` (Rev 17) and **100 users**.
-**Scope:** Travio is a Next.js/TypeScript frontend plus a Python REST backend; the split is live at `https://travio-app-steel.vercel.app` with the API on Render. This revision adds Google Maps directions links and a KML export for Google My Maps alongside the existing OpenStreetMap routing.
-**Implementation:** `IMPLEMENTATION-PLAN-WITH-PYTHON.md` — Steps 1–10 are built; **Phase H is implemented locally through Step 15; Step 16 safety/audit remains**.
+**Status:** DRAFT, v10 · Written 3 December 2026 · Updated 20 December 2026 · Inputs: `PRD.md` (Rev 20) and **100 users**.
+**Scope:** Travio is a Next.js/TypeScript frontend plus a Python REST backend; the split is live at `https://travio-app-steel.vercel.app` with the API on Render. This revision adds Google Maps directions links and a KML export for Google My Maps alongside the existing OpenStreetMap routing, and the amended multiple-hotels / chat-discovered offer rules.
+**Implementation:** `IMPLEMENTATION-PLAN-WITH-PYTHON.md` — Steps 1–10 are built; **Phase H is implemented locally through Step 15; Step 16 safety/audit remains; Phase J (multi-hotel chat selection, Steps 19–22) is implemented locally**.
 
 This document answers one question: **what do we build the split version with, and why that?** Every choice is paired with the constraint that forced it. Where a choice is only a preference, it is labelled as one.
 
@@ -11,6 +11,8 @@ This document answers one question: **what do we build the split version with, a
 > **Amendment, 5 Dec 2026 (agentic research loop).** The LLM chooses the research tools; FastAPI executes a fixed registry (`resolve_place`, `get_weather`, `search_hotels`) with validated arguments and a 6-round/8-call/2-hotel-search/180-second cap. Results return to the model until the plan is ready or the cap produces a labelled partial plan. A UI-only trace is shown over SSE; Prebook stays manual. PRD Q40–Q43.
 
 > **Amendment, 13 Dec 2026 (itinerary routes and maps).** Photon provides starting-location/airport autocomplete and venue geocoding from OpenStreetMap data. OSRM's Trip service returns an approximate optimized stop order, road geometry, distance and duration. The traveller selects an origin, or an arrival airport for fly-then-rent; after hotel selection the backend routes each day through the selected hotel and the geocoded itinerary stops. The flight is not routed or timed. Maps open as OpenStreetMap directions links; no tile service is embedded in Travio. Public services are best-effort and have no SLA. Q47.
+
+> **Amendment, 19 Dec 2026 (multiple hotels / split stays and chat-discovered offers).** PRD Q20 as amended and Q51–Q56 allow a plan to store several selected hotels (`hotels` list, legacy `hotel` mirrors the first) with a per-day `hotelId` (either `offerId` or `hotelId`) that binds when that hotel is selected. A chat refinement may call `search_hotels(place=...)` for an additional place; the returned offers are merged with existing `hotel_offers`, shown in the **Hotels** section grouped by searched place/day with **Select & verify**, and named in the chat assistant reply. The traveller can change any day's hotel among searched offers/selected stays through a new `POST /api/v1/plans/{id}/day-hotel` endpoint, which persists the assignment and recomputes routes. Refinements preserve selected hotels, prior offers and unchanged day assignments (context includes them). A fresh app load/refresh keeps the zero state; offers from a refinement in the active session must not be hidden by it. Design: §3.16; data model §5; API §4.
 
 > **Verified facts from the current build.** Nuitee sandbox endpoints (places, hotels, rates, prebook, hotel details) were exercised on 1 Dec 2026; rates/prebook work in INR, USD, CAD, AUD and EUR. The split is live at `https://travio-app-steel.vercel.app` with the Render API at `https://travio-api-3zmf.onrender.com`. The current DeepSeek model passed a two-turn tool-call smoke test on 5 Dec (valid `get_weather` call, then used the result), but not the full reliability harness. Anything not verified is marked `UNVERIFIED`.
 
@@ -29,7 +31,7 @@ This document answers one question: **what do we build the split version with, a
 | C1 | **100 users**, pilot scale | Queues, Redis clusters, Kubernetes, multi-region |
 | C2 | **One screen, no accounts, anonymous plans** (PRD Q1/Q4) | User tables, sessions, login, per-user permissions |
 | C3 | **Two live integrations: weather and hotels** (PRD Q2) | A third live source and an aggregation platform |
-| C4 | **Structured plan** with one selected hotel, daily estimates in the plan currency, nightly budget (PRD Q5, Q20, Q36, Q37) | Unvalidated free-text output |
+| C4 | **Structured plan** with one or more selected hotels (split stays allowed), per-day hotel references, daily estimates in the plan currency, nightly budget (PRD Q5, Q20, Q36, Q37, Q51–Q56) | Unvalidated free-text output |
 | C5 | **Frontend is Next.js + TypeScript; backend APIs are Python** | Moving UI logic into Python; a Python-rendered frontend |
 | C6 | **No user auth for the pilot** (member decision, 3 Dec) | A claim that the service is secure; storing PII |
 | C7 | **One Supabase project** | Separate dev/staging databases |
@@ -238,6 +240,18 @@ flowchart LR
 - **My Maps:** generate KML client-side from each route-ready day's validated `routePoints` and OSRM `routeGeometry`. Use one folder per day, placemarks for provider-backed points, and a LineString only when provider geometry is available. The traveller imports the downloaded KML into My Maps and controls sharing there. Do not request Google sign-in, create maps through undocumented endpoints, or make a private trip public.
 - **Data contract:** retain `routeGeometry` in the frontend's parsed `Day` schema; KML and Google URLs must not be built from model-provided coordinates, unavailable routes, or unvalidated strings. No new backend service, credentials, or deployment configuration is required.
 
+### 3.16 Multiple hotels, chat-discovered offers and per-day assignment (added 19 Dec 2026)
+
+- **Forced by:** PRD Q20 as amended and Q51–Q56 (member clarification 19 Dec 2026).
+- **Data model:** `plans.hotels` jsonb (selected snapshots; legacy `hotel` mirrors the first), `plans.hotel_offers` jsonb (all offers from every agent/manual search, deduplicated by `offerId`+`hotelId`, each retaining its searched place context), `plans.chat` jsonb. `plan.days[].hotelId` references an offer/selected hotel by either `offerId` or `hotelId`.
+- **Identity resolver:** one helper in `app/hotels.py` maps both `offerId` and `hotelId` aliases for known-hotel validation, selection lookup and route anchoring (`apply_routes.py` / `route_plan`); collecting IDs must not stop after the first key. Tests use distinct real-shaped `offerId` and `hotelId` values.
+- **Refine behaviour:** `POST /api/v1/plans/{id}/refine` loads the stored row; `build_refinement_context` includes selected hotels, existing offers (name/place/ids) and per-day `hotelId` assignments as well as the day summary; the new run's offers are merged into stored `hotel_offers` (dedupe by both IDs) rather than replacing them; selected `hotels`/legacy `hotel` and unchanged day assignments are preserved; validation runs before persistence so failures change nothing; routes recompute from each day's assigned selected hotel (first hotel fallback). The new version's assistant chat message names the hotels found for an additional place (names, place, price/count) and points to the Hotels section.
+- **New endpoint `POST /api/v1/plans/{id}/day-hotel`:** body `{date, hotelId?}`; `hotelId` resolves against selected `hotels` or `hotel_offers`, or is null to clear; validates the day date exists; updates `plan.days[].hotelId`; persists; recomputes routes (a route failure persists the assignment and marks routes unavailable); returns the updated row. Unknown date/hotel → 400 and no change.
+- **Hotels section UI:** seeds/render `row.hotel_offers` after a generated/refined row in the active session, grouped by searched place/day, each card with existing offer facts and **Select & verify**. Selecting adds the snapshot to `hotels` without removing other selected stays. A fresh app URL load/refresh still clears offers to the zero state; that reset must not hide offers returned by a refinement in the same session. `PlanView` resolves day `hotelId` to the offer/selected hotel name, showing "Not selected yet" for an unselected referenced offer; each day offers a picker over searched offers + selected stays (+ clear) calling the day-hotel endpoint, updating the row in place.
+- **Chat summary:** stored assistant message names found hotels and links/points to the Hotels section; no inline chat booking controls; selection/verification/prebook remain manual.
+- **Rejected:** inline-only chat offer selection (member chose Hotels section + chat summary); hiding offers behind the zero state after a refinement; auto-selecting a hotel; dropping previous offers/day assignments on a later refinement.
+- **MVP → production:** no change.
+
 ---
 
 ## 4. API surface
@@ -255,9 +269,16 @@ All endpoints are under `/api/v1` and return JSON, except the two export endpoin
 | GET | `/plans/{id}` | One plan + agent trace/status | 404 when missing; trace redacted |
 | POST | `/hotels/search` | Live rates | `placeId`, dates, occupancy, nationality, currency, purpose; returns ≤10 offers |
 | GET | `/hotels/{hotelId}/photos` | Hotel/room photos | Cap 12 + 4; supplier-host check; Nuitee URLs only |
-| POST | `/plans/{id}/hotel` | Prebook + save selected offer + route | Verifies offer; refuses currency mismatch; stores snapshot and recalculates daily routes |
-| GET | `/plans/{id}/exports/xlsx` | Excel | Text-only, hotel block, notes; no IDs |
-| GET | `/plans/{id}/exports/pdf` | PDF | A4, one hotel photo/placeholder, labels; no IDs |
+| POST | `/plans/{id}/hotel` | Prebook + save selected offer + route | Verifies offer; refuses currency mismatch; adds/replaces snapshot in `hotels` (legacy `hotel` first) and recalculates daily routes |
+| POST | `/plans/{id}/refine` | Chat refinement → new plan version | Message 1–500 chars; preserves selected hotels/offers/day assignments unless changed; assistant summary names found hotels; stores chat transcript |
+| POST | `/plans/{id}/day-hotel` | Change a day's assigned hotel | `{date, hotelId?}` resolves by `offerId`/`hotelId` in selected hotels or offers; persists and recomputes routes; unknown date/hotel → 400 |
+| POST | `/plans/{id}/approval-request` | Request plan approval | Only for `draft`/`pending_approval`; sets `pending_approval`, generates a secret token, emails the approver (from `APPROVER_EMAIL`); rolls back to `draft` if the email fails |
+| GET | `/approval/approve/{token}` | Approve via email link | Public (no internal token); token must match a `pending_approval` plan; approve → `finalized`, reject → `draft` |
+| GET | `/approval/reject/{token}` | Reject via email link | Same as approve; reject leaves the plan `draft` |
+| POST | `/plans/{id}/email` | Email the plan | Refused unless the plan is `finalized` |
+| POST | `/plans/{id}/hotel` / `POST /plans/{id}/day-hotel` | Content change | On a `finalized` plan these reset it to `draft` |
+| GET | `/plans/{id}/exports/xlsx` | Excel | Text-only, hotel block, notes; no IDs; always available |
+| GET | `/plans/{id}/exports/pdf` | PDF | A4, one hotel photo/placeholder, labels; no IDs; 409 unless the plan status is `finalized` |
 
 **Examples**
 
@@ -290,7 +311,8 @@ The existing `public.plans` table is reused without a rewrite:
 - `plan.days[].stops` contains model-proposed `{name, kind}` records with no model-supplied coordinates. `routeStatus`, `routePoints`, `routeDurationSeconds`, `routeDistanceMeters`, `routeGeometry` and `routeUrl` are provider output stored in the same plan JSON.
 - `preferences` stores the selected `commuteMode` and autocomplete origin `{name,address,lat,lon,isAirport}`. These inputs are required to rebuild a route and remain attached to the saved plan.
 - Each `HotelOffer` carries the supplier's hotel latitude/longitude for map routing; coordinates are never generated by the model.
-- `hotel` holds the selected offer snapshot, including supplier IDs. Supplier IDs stay in the database and are never rendered in the UI or downloads.
+- `hotel` holds the first selected offer snapshot; `hotels` jsonb holds all selected offer snapshots (legacy `hotel` mirrors the first); `hotel_offers` jsonb holds every offer from the agent's/traveller's searches (deduplicated by `offerId`+`hotelId`, with searched place context); `chat` jsonb holds the refinement transcript.
+- Approval fields on every plan row: `status` (`draft|pending_approval|finalized`, default `draft`), `approval_token`, `approval_requested_at`, `approval_decision`, `approval_decided_at`, `approval_log` (jsonb, default `[]`). Approve sets `finalized`; reject sets `draft`; a plan content change (hotel selection or day hotel change) resets a `finalized` plan to `draft`. `plan.days[].hotelId` may reference either `offerId` or `hotelId`, resolved through the shared alias helper. Supplier IDs stay in the database and are never rendered in downloads.
 - Python owns inserts/updates. The frontend has no database credentials.
 - The service-role key is server-side only. No anon policies are added for this flow.
 
@@ -302,7 +324,7 @@ The existing `public.plans` table is reused without a rewrite:
 2. Add `lib/api.ts` with typed calls to the BFF, and `app/api/backend/[...path]/route.ts` to proxy to Python.
 3. Server component: `GET ${PYTHON_API_URL}/api/v1/plans?limit=20` with `cache: "no-store"`.
 4. Form: call `POST /api/backend/plans`; keep the current sectioned UI and validation.
-5. Hotel section: call search, photos and `POST /plans/{id}/hotel`.
+5. Hotel section: call search, photos and `POST /plans/{id}/hotel`; render `row.hotel_offers` grouped by searched place/day after a refinement in the active session, while a fresh load/refresh still starts with cleared search results (zero state). Show day hotel names from selected hotels/offers with a per-day picker calling `POST /plans/{id}/day-hotel`.
 6. Download links: same-origin `/api/backend/plans/{id}/exports/xlsx|pdf`; the BFF forwards `Content-Disposition`.
 7. Remove `NEXT_PUBLIC_SUPABASE_*`, `MODEL_*` and `HOTEL_*` from Vercel once cutover is verified.
 8. Keep the current CSS, fonts, dialog and responsive rules.

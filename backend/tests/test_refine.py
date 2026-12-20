@@ -104,5 +104,39 @@ def test_build_refinement_context_lists_days():
     assert "Nice start" in text
 
 
+def test_build_refinement_context_includes_hotels_offers_and_day_assignments():
+    row = {
+        "place": "Siliguri",
+        "currency": "INR",
+        "hotel": {"offerId": "o1", "hotelId": "h1", "name": "Siliguri Stay"},
+        "hotels": [{"offerId": "o1", "hotelId": "h1", "name": "Siliguri Stay"}],
+        "hotel_offers": [
+            {
+                "offerId": "o2",
+                "hotelId": "h2",
+                "name": "Digha Beach Hotel",
+                "place": "Digha",
+                "total": 5000,
+                "currency": "INR",
+            }
+        ],
+        "plan": {
+            "days": [
+                {
+                    "date": "2026-01-01",
+                    "hotelId": "h1",
+                    "meals": ["Coffee"],
+                    "sightseeing": "Start",
+                }
+            ]
+        },
+    }
+    text = build_refinement_context(row)
+    assert "hotelId=h1" in text
+    assert "Siliguri Stay" in text
+    assert "Digha Beach Hotel" in text
+    assert "place=Digha" in text
+
+
 def test_build_refinement_context_empty_plan():
     assert build_refinement_context({"plan": {"days": []}}) == "No days in the stored plan."
