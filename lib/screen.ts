@@ -17,6 +17,12 @@ export type AgentTraceEntry = {
   durationMs?: number;
 };
 
+export type ChatEntry = {
+  role: "user" | "assistant";
+  text: string;
+  planId?: string;
+};
+
 export type PlanRow = {
   id: string;
   created_at: string;
@@ -45,6 +51,14 @@ export type PlanRow = {
   agent_status: "complete" | "partial" | "failed";
   agent_trace: AgentTraceEntry[];
   hotel: HotelSnapshot | null;
+  hotels?: HotelSnapshot[] | null;
+  chat?: ChatEntry[] | null;
+  status?: "draft" | "pending_approval" | "finalized";
+  approval_token?: string | null;
+  approval_requested_at?: string | null;
+  approval_decision?: "approved" | "rejected" | null;
+  approval_decided_at?: string | null;
+  approval_log?: unknown[];
 };
 
 export type ScreenState =

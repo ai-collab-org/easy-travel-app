@@ -33,6 +33,7 @@ export const DaySchema = z.object({
   cost: z.number().positive(),
   sightseeing: z.string().min(1),
   stops: z.array(ItineraryStopSchema).optional(),
+  hotelId: z.string().min(1).nullable().optional(),
   commuteType: z.enum(["car", "fly_then_rent"]).nullable().optional(),
   actualTravelTime: z.number().int().min(0).nullable().optional(),
   routeStatus: z.enum(["ready", "unavailable", "no_stops"]).nullable().optional(),

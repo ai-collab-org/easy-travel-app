@@ -1,6 +1,7 @@
 import type { HotelOffer, HotelSnapshot } from "./hotel.ts";
 import type { PlanRow } from "./screen.ts";
 import type { RouteLocation } from "./input.ts";
+import type { Plan } from "./plan.ts";
 
 function serverConfig() {
   const base = (process.env.PYTHON_API_URL ?? "").replace(/\/+$/, "");
@@ -52,6 +53,27 @@ export async function apiCreatePlan(
     const json = (await res.json()) as { id?: string };
     if (!json.id) return { ok: false, message: "The backend did not save a plan." };
     return { ok: true, id: json.id };
+  } catch {
+    return { ok: false, message: "The Python backend is not reachable." };
+  }
+}
+
+export async function apiRefinePlan(
+  planId: string,
+  body: { message: string; overrides?: Record<string, unknown> },
+): Promise<{ ok: true; row: PlanRow } | { ok: false; message: string }> {
+  try {
+    const res = await fetch(`/api/backend/plans/${planId}/refine`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) return { ok: false, message: await readError(res) };
+    const json = (await res.json()) as { id?: string; plan?: PlanRow };
+    if (!json.id || !json.plan) {
+      return { ok: false, message: "The backend did not return a refined plan." };
+    }
+    return { ok: true, row: json.plan };
   } catch {
     return { ok: false, message: "The Python backend is not reachable." };
   }
@@ -112,7 +134,10 @@ export async function apiSearchRouteLocations(
 export async function apiVerifyHotel(
   planId: string,
   offer: HotelOffer,
-): Promise<{ ok: true; hotel: HotelSnapshot } | { ok: false; message: string }> {
+): Promise<
+  | { ok: true; hotel: HotelSnapshot; hotels: HotelSnapshot[]; plan?: Plan }
+  | { ok: false; message: string }
+> {
   try {
     const res = await fetch(`/api/backend/plans/${planId}/hotel`, {
       method: "POST",
@@ -120,16 +145,73 @@ export async function apiVerifyHotel(
       body: JSON.stringify(offer),
     });
     if (!res.ok) return { ok: false, message: await readError(res) };
-    const json = (await res.json()) as { hotel?: HotelSnapshot };
+    const json = (await res.json()) as {
+      hotel?: HotelSnapshot;
+      hotels?: HotelSnapshot[];
+      plan?: Plan;
+    };
     if (!json.hotel) return { ok: false, message: "The price was not verified." };
-    return { ok: true, hotel: json.hotel };
+    return {
+      ok: true,
+      hotel: json.hotel,
+      hotels: json.hotels ?? [json.hotel],
+      plan: json.plan,
+    };
   } catch {
     return { ok: false, message: "The price check is not reachable." };
   }
 }
 
+export async function apiSetDayHotel(
+  planId: string,
+  date: string,
+  hotelId: string | null,
+): Promise<{ ok: true; row: PlanRow } | { ok: false; message: string }> {
+  try {
+    const res = await fetch(`/api/backend/plans/${planId}/day-hotel`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ date, hotelId }),
+    });
+    if (!res.ok) return { ok: false, message: await readError(res) };
+    const json = (await res.json()) as PlanRow;
+    if (!json?.id || !json?.plan) {
+      return { ok: false, message: "The backend did not return the updated plan." };
+    }
+    return { ok: true, row: json };
+  } catch {
+    return { ok: false, message: "The day hotel update is not reachable." };
+  }
+}
+
 export function exportHref(planId: string, format: "xlsx" | "pdf"): string {
   return `/api/backend/plans/${planId}/exports/${format}`;
+}
+
+export async function apiFetchPlanRow(
+  planId: string,
+): Promise<{ ok: true; row: unknown } | { ok: false; message: string }> {
+  try {
+    const res = await fetch(`/api/backend/plans/${planId}`);
+    if (!res.ok) return { ok: false, message: await readError(res) };
+    return { ok: true, row: await res.json() };
+  } catch {
+    return { ok: false, message: "The plan is not reachable." };
+  }
+}
+
+export async function apiRequestApproval(
+  planId: string,
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  try {
+    const res = await fetch(`/api/backend/plans/${planId}/approval-request`, {
+      method: "POST",
+    });
+    if (!res.ok) return { ok: false, message: await readError(res) };
+    return { ok: true };
+  } catch {
+    return { ok: false, message: "The approval request is not reachable." };
+  }
 }
 
 export type AgentEvent =

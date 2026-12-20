@@ -1,4 +1,7 @@
 from datetime import date, timedelta
+import base64
+import re
+import zlib
 from fastapi import HTTPException
 import pytest
 from app.plan_service import add_month, split_occupancies, validate_range, strip_prices
@@ -94,3 +97,63 @@ def test_exports_are_real_files():
     pdf = build_pdf(_row())
     assert xlsx[:2] == b"PK"
     assert pdf[:5] == b"%PDF-"
+
+
+def _pdf_text(pdf: bytes) -> str:
+    chunks = []
+    for match in re.finditer(rb"stream\r?\n(.*?)endstream", pdf, re.S):
+        data = match.group(1).strip()
+        try:
+            chunks.append(
+                zlib.decompress(base64.a85decode(data, adobe=True)).decode("latin1")
+            )
+        except Exception:
+            continue
+    return "\n".join(chunks)
+
+
+def test_exports_include_all_selected_hotels():
+    row = _row()
+    hotel1 = {
+        "offerId": "o1",
+        "hotelId": "h1",
+        "name": "Hotel One",
+        "address": "Addr One",
+        "total": 1000,
+        "perNight": 500,
+        "roomName": "Deluxe",
+        "verifiedAt": "2027-01-01",
+        "stars": 4,
+        "rating": 8.5,
+    }
+    hotel2 = {
+        "offerId": "o2",
+        "hotelId": "h2",
+        "name": "Hotel Two",
+        "address": "Addr Two",
+        "total": 2000,
+        "perNight": 1000,
+        "roomName": "Suite",
+        "verifiedAt": "2027-01-01",
+        "stars": 5,
+        "rating": 9.1,
+    }
+    row["hotel"] = hotel1
+    row["hotels"] = [hotel1, hotel2]
+    row["plan"]["days"][0]["hotelId"] = "h1"
+    row["plan"]["days"][1]["hotelId"] = "h2"
+
+    pdf_text = _pdf_text(build_pdf(row))
+    assert "Your hotels" in pdf_text
+    assert "Hotel One" in pdf_text and "Room: Deluxe" in pdf_text
+    assert "Hotel Two" in pdf_text and "Room: Suite" in pdf_text
+    assert "Stay on: Day 1" in pdf_text and "Stay on: Day 2" in pdf_text
+    assert "Stay: Hotel Two" in pdf_text
+
+    from openpyxl import load_workbook
+    from io import BytesIO
+
+    ws = load_workbook(BytesIO(build_xlsx(row)))["Itinerary"]
+    values = [ws.cell(row=r, column=1).value for r in range(1, ws.max_row + 1)]
+    assert any("Hotel One" in str(v) for v in values)
+    assert any("Hotel Two" in str(v) for v in values)

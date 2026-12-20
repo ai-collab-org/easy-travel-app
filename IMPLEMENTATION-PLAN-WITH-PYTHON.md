@@ -1,7 +1,7 @@
 # IMPLEMENTATION-PLAN-WITH-PYTHON — Travio
 
-**Status:** DRAFT · Written 3 December 2026 · Updated 13 December 2026 · Sources: `PRD.md` (Rev 16) and `TECH-STACK-WITH-PYTHON.md` (updated for itinerary routing).
-**Scope:** split the current Next.js app into a Next.js/TypeScript frontend and a Python REST backend, then replace its fixed research pipeline with the bounded LLM tool loop and add itinerary routes and Google Maps/My Maps interoperability. Steps 1–10 are built and live on Render + Vercel. **Phase H is implemented locally; Step 16 hardening/audit remains. Phase I Step 17 is implemented locally (full live route flow still unverified); Step 18 is added by Q48.**
+**Status:** DRAFT · Written 3 December 2026 · Updated 19 December 2026 · Sources: `PRD.md` (Rev 19) and `TECH-STACK-WITH-PYTHON.md` (updated for itinerary routing and multi-hotel chat selection).
+**Scope:** split the current Next.js app into a Next.js/TypeScript frontend and a Python REST backend, then replace its fixed research pipeline with the bounded LLM tool loop and add itinerary routes and Google Maps/My Maps interoperability. Steps 1–10 are built and live on Render + Vercel. **Phase H is implemented locally; Step 16 hardening/audit remains. Phase I Step 17 is implemented locally (full live route flow still unverified); Step 18 is added by Q48. Phase J (multi-hotel chat selection, Steps 19–22) is implemented locally (live deploy not done).**
 
 This plan keeps the working app live while the split is built beside it. The current Next.js routes and server actions stay in place until the Python flow passes the cutover checks; rollback is the previous Vercel deployment, not a data migration.
 
@@ -10,6 +10,8 @@ This plan keeps the working app live while the split is built beside it. The cur
 > **Amendment, 13 Dec 2026 — Phase I, itinerary routes and maps.** After the hotel-selection lifecycle is in place, add selected-origin autocomplete (airport-only when flying then renting), structured model stop names, Photon geocoding, OSRM road-trip optimization, and OSM directions links. No invented route times or flight segments; provider failures and unmatched stops are explicit. Decisions: PRD Q47. Step 17 is implemented locally; its complete live route flow remains unverified.
 
 > **Amendment, 13 Dec 2026 — Phase I Step 18, Google Maps and My Maps.** Keep OSM routes and add mobile-safe, ordered Google Maps directions links plus a KML export for manual My Maps import. No Google account integration or Maps API key. Decisions: PRD Q48.
+
+> **Amendment, 19 Dec 2026 — Phase J, multi-hotel selection through chat.** The member confirmed the multiple-hotels rules: plans may hold several selected hotels (split stays) with per-day `hotelId` assignments resolving by `offerId` or `hotelId`; chat discoveries for another place must be shown in the **Hotels** section grouped by searched place/day with **Select & verify**, while the chat assistant reply names the found hotels and points to that section; each day row shows its hotel by name (or "not selected yet") and lets the traveller change it among searched offers/selected stays with persistence and route recomputation; refinements preserve selected hotels, prior offers (merged/deduplicated) and unchanged day assignments. The fresh load/refresh zero state remains and must not hide offers from a refinement in the active session. Decisions: PRD Q51–Q56. Design: `TECH-STACK-WITH-PYTHON.md` §3.16, §4, §5. Phase J is Steps 19–22 (implemented locally).
 
 > **Decision, 3 Dec 2026:** the pilot has **no user authentication**. Plans stay anonymous and the API is protected only by a service token between Next and Python, per-IP rate limits, and provider spend caps. That is a deliberate pilot trade-off; it is not a claim that the API is secure.
 
@@ -295,6 +297,48 @@ This plan keeps the working app live while the split is built beside it. The cur
 
 ---
 
+## Phase J — multi-hotel selection through chat (added 19 Dec 2026)
+
+**Order:** backend preservation/context + day-hotel endpoint → Hotels section offers + chat summary → per-day picker and route recompute → audits. Each step's "See" line is the phone gate. The fresh load/refresh zero state remains.
+
+### Step 19 — refine preservation, hotel context and day-hotel endpoint (~150 min)
+
+**Build:** update `refine.py`, `agent.py`, `hotels.py`, `services/apply_routes.py` and `services/routing.py`:
+- `build_refinement_context` includes selected hotels (`hotels`/legacy `hotel`), existing offers from `hotel_offers` (name/place/ids) and every day's `hotelId` assignment.
+- Refinement merges the new run's `hotel_offers` with the stored offers (dedupe by `offerId` and `hotelId`), preserves selected hotels and unchanged day assignments; validation occurs before persistence so failures do not leave an orphan plan row.
+- Single identity resolver handles both `offerId` and `hotelId` for known-hotel validation, selection lookup and route anchoring; collecting IDs does not stop at the first key. `search_hotels` public output exposes both/canonical IDs; update route map keys to both aliases.
+- Add `POST /api/v1/plans/{id}/day-hotel` body `{date, hotelId?}`: validate date exists; resolve `hotelId` against selected hotels or `hotel_offers` (or null to clear); update `plan.days[].hotelId`; persist; recompute routes; return updated row. Route failure persists assignment and marks routes unavailable; unknown date/hotel → 400 and changes nothing.
+
+**See:** a plan refined for a second place keeps its earlier offers and selected hotel; changing day 2's hotel via `curl` to day-hotel persists `hotelId` and recomputed routes.
+
+**Verify:** pytest for refine merge/preservation (including a later refine with no hotel search), both-ID validation/route anchoring using distinct real-shaped IDs, day-hotel 200/400/route-failure; update `test_refine_endpoint.py` with offers/hotels/day assignments.
+
+### Step 20 — show chat-discovered offers in Hotels and name them in chat (~120 min)
+
+**Build:**
+- `HotelSection` seeds/renders `row.hotel_offers` after a generated/refined row in the active session, grouped by searched place/day, with existing offer facts and **Select & verify**; selecting adds the verified snapshot to `hotels` without dropping other selected stays. Fresh app URL load/refresh still clears offers (zero state); the refined row must not be hidden by that reset.
+- `PlanChat`/`PlanView`: assistant summary names hotels found for the additional place (names, place, price/count) and points/anchors to `#hotels`; day rows resolve `day.hotelId` via both IDs to selected/offer hotel names and show "Not selected yet" when referenced but unselected.
+
+**See:** on a Siliguri plan, chat "plan day 2 and day 3 in Digha, help me choose a hotel" shows Digha offers in Hotels with Select & verify, chat reply names them, selecting adds the second hotel, and day rows show the resolved name instead of "the assigned hotel".
+
+**Verify:** Playwright at 375/1440 for the chat → Digha offers → Select & verify flow; refresh returns to zero state with offers cleared; frontend tests/typecheck/build pass.
+
+### Step 21 — manual per-day hotel picker and route recompute (~90 min)
+
+**Build:** day row shows current hotel (name, "Not selected yet" or "No hotel assigned") plus a picker over selected stays + searched offers (+ clear). Changing calls `POST /api/v1/plans/{id}/day-hotel`, updates the plan row in place with the returned row, keeps UI state/scroll, shows the recomputed route or unavailable state; disable while saving with a labelled error on failure; 44 px targets at 375 px.
+
+**See:** on a plan with two selected hotels, change day 3's hotel in the picker; day label changes, assignment persists when reopening the refined plan from Earlier plans, and the route uses the new hotel; clearing shows "No hotel assigned".
+
+**Verify:** Playwright day-picker flow with real-shaped IDs; backend test that day-hotel recomputes routes using the mapped hotel's coordinates; `npm test`, `npm run typecheck`, `npm run build`; 375 px no horizontal overflow.
+
+### Step 22 — multi-hotel audits (~60 min)
+
+**Build/audit:** Playwright: Siliguri plan → chat for Digha → Digha offers shown/selectable → select second hotel → day picker switches a day → follow-up refine ("make day 3 relaxed") keeps both selected hotels, both offers sets and day assignments → previous version stays in Earlier plans. Record DB row evidence (`hotel_offers` both places, `hotels` both snapshots, resolvable day `hotelId`s, chat transcript with hotel-naming assistant summary, routes anchored per assigned hotel). Re-run backend `pytest`, frontend tests/typecheck/build; screenshots at 1440/375.
+
+**See:** phone flow selects two hotels for one trip via chat with per-day assignment and routes; refresh returns to the zero state.
+
+---
+
 ## Cutover and rollback rules
 
 1. Build on `feat/python-backend`; deploy Python and a Vercel **preview** first.
@@ -353,6 +397,7 @@ This plan keeps the working app live while the split is built beside it. The cur
 | 14 Agent timeline UI | **PARTIAL** | Timeline/trace rendered; cancel and partial states not fully audited |
 | 15 Hotel result integration | **DONE** | Agent offers populated the hotel list; Prebook stayed manual; recommendation validated |
 | 16 Agent safety + canary | **NOT STARTED** | No rate limits, injection suite or live canary |
+| 19–22 Phase J multi-hotel chat selection | **IMPLEMENTED LOCALLY** | Offers render in Hotels grouped by place; chat summary names hotels; day picker calls `POST /plans/{id}/day-hotel`; refine preserves hotels/offers/day IDs; backend 57 pass (2 pre-existing routing fails), frontend 61 pass, build/typecheck pass, Playwright local flow verified |
 
 The split build is live at `https://travio-app-steel.vercel.app/` (Vercel) with the Python API at `https://travio-api-3zmf.onrender.com`. The original single-app build remains live on `main`. Phase H is implemented locally; Step 16 is pending.
 

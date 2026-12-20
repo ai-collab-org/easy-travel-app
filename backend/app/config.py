@@ -19,6 +19,7 @@ class Settings:
     photon_base_url = env("PHOTON_BASE_URL", "https://photon.komoot.io").rstrip("/")
     nominatim_base_url = env("NOMINATIM_BASE_URL", "https://nominatim.openstreetmap.org").rstrip("/")
     osrm_base_url = env("OSRM_BASE_URL", "https://router.project-osrm.org").rstrip("/")
+    nominatim_base_url = env("NOMINATIM_BASE_URL", "https://nominatim.openstreetmap.org").rstrip("/")
     hotel_api_key = env("HOTEL_API_KEY")
     hotel_base_url = env("HOTEL_API_BASE_URL", "https://api.liteapi.travel/v3.0").rstrip("/")
     book_base_url = env("BOOK_API_BASE_URL", "https://book.liteapi.travel/v3.0").rstrip("/")
@@ -28,6 +29,7 @@ class Settings:
     stripe_secret_key = env("STRIPE_SECRET_KEY")
     app_base_url = env("APP_BASE_URL")
     internal_token = env("INTERNAL_API_TOKEN")
+    approver_email = env("APPROVER_EMAIL")
     cors_origins = [o.strip() for o in env("CORS_ORIGINS").split(",") if o.strip()]
     sandbox = hotel_api_key.startswith("sand_")
 

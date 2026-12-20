@@ -1,0 +1,1 @@
+19 Dec — refine now persists carried-over hotels: after copying target["hotels"] into the new row, repo.update_hotels + repo.update_hotel are called (backend/app/refine.py); repro refine on a plan with one selected hotel returned a new row retaining that hotel in hotels.

@@ -12,11 +12,16 @@ export default function DownloadButtons({
   planId,
   plan,
   placeName,
+  planStatus,
+  actions,
 }: {
   planId: string;
   plan: Plan;
   placeName: string;
+  planStatus?: "draft" | "pending_approval" | "finalized";
+  actions?: React.ReactNode;
 }) {
+  const pdfAllowed = planStatus === undefined || planStatus === "finalized";
   const [selected, setSelected] = useState<"xlsx" | "pdf" | null>(null);
   const [open, setOpen] = useState(false);
   const [email, setEmail] = useState("");
@@ -93,14 +98,24 @@ export default function DownloadButtons({
         >
           Download Excel
         </a>
-        <a
-          className={`btn ${selected === "pdf" ? "btn-selected" : "btn-ghost"}`}
-          href={exportHref(planId, "pdf")}
-          aria-current={selected === "pdf" ? "true" : undefined}
-          onClick={() => setSelected("pdf")}
-        >
-          Download PDF
-        </a>
+        {pdfAllowed ? (
+          <a
+            className={`btn ${selected === "pdf" ? "btn-selected" : "btn-ghost"}`}
+            href={exportHref(planId, "pdf")}
+            aria-current={selected === "pdf" ? "true" : undefined}
+            onClick={() => setSelected("pdf")}
+          >
+            Download PDF
+          </a>
+        ) : (
+          <span
+            className="btn btn-ghost btn-disabled"
+            aria-disabled="true"
+            title="The PDF is available only after the plan is approved."
+          >
+            Download PDF
+          </span>
+        )}
         {hasMyMapsRoutes(plan) ? (
           <button
             type="button"
@@ -110,9 +125,12 @@ export default function DownloadButtons({
             Download KML for My Maps
           </button>
         ) : null}
-        <button type="button" className="btn btn-ghost" onClick={openEmail}>
-          Send to my email
-        </button>
+        {pdfAllowed ? (
+          <button type="button" className="btn btn-ghost" onClick={openEmail}>
+            Send to my email
+          </button>
+        ) : null}
+        {actions ? <div className="plan-downloads-actions">{actions}</div> : null}
       </div>
 
       {mapExportError ? (
@@ -147,7 +165,7 @@ export default function DownloadButtons({
               }
             >
               <option value="xlsx">Excel</option>
-              <option value="pdf">PDF</option>
+              {pdfAllowed ? <option value="pdf">PDF</option> : null}
             </select>
           </div>
           <div className="email-send-actions">

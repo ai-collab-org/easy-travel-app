@@ -1,8 +1,10 @@
 # PRD — Travio
 
-**Status: DRAFT** · Owner: member · Written: 26 November 2026 · Rev 17, 13 December 2026 (Google Maps and My Maps export added — Q48)
+**Status: DRAFT** · Owner: member · Written: 26 November 2026 · Rev 20, 20 December 2026 (plan approval — Q57)
 
 This document answers exactly one question: **what are we building, and for whom.** It does not answer how.
+
+> **Amendment, 15 Dec 2026 (agentic refinement loop).** The member asked for an agentic loop in the search result/build itinerary: a chatbot-style section in the plan result panel takes natural-language input and refines or changes the plan, including day-to-day activity changes relative to the selected hotel (or a new hotel choice). Decisions: PRD Q49–Q50. Q13 is amended: a chatbot refinement is a regeneration with a new version; the previous version stays saved. Implementation was completed locally on 18 Dec.
 
 > **Amendment, 13 Dec 2026 (itinerary routes and maps).** The member asked for an autocomplete starting location, car or fly-then-rent mode, ordered daily routes for the itinerary's hotel/restaurants/attractions, mapped stops and route links with map-derived drive times. Q47 adds structured itinerary stops and a best-effort OpenStreetMap stack: Photon for place lookup, OSRM for approximate stop-order optimization and driving time, and OpenStreetMap directions links. In car mode day one starts at the selected starting location; in fly-then-rent mode the traveller selects an arrival airport near the destination, which starts the local driving route. Later days start and end at the selected hotel. The flight itself and airport waiting time are not routed or timed. Routes are calculated after a hotel is selected; an unmatched venue is omitted with a visible note, never assigned invented coordinates. The shared public map services are best-effort, have no SLA, and carry attribution. Decisions recorded as **Q47**.
 
@@ -28,11 +30,15 @@ This document answers exactly one question: **what are we building, and for whom
 
 > **Amendment, 1 Dec 2026 (hotel and room photos, and a choice of Excel or PDF).** The member asked for real hotel and room photos, a click-to-expand popup, and the plan available as **both Excel and PDF with the traveller choosing the format**. This adds Q27–Q33 and D33–D39. Feasibility was checked against the sandbox on 1 Dec: hotel details returned **57 hotel photos** and **7 rooms with photos**, and a rate's `mappedRoomId` matched the room ID in hotel details, so a specific offer can show its own room photos. Images are public JPEGs on supplier CDNs (Nuitee's `static.cupid.travel` and hotel-brand hosts), typically 0.3–0.5 MB each. PDF generation is feasible server-side with a pure-JS PDF library; no headless browser is needed. The implementation plan is **not yet updated** — it waits for this PRD revision to be accepted.
 
+> **Amendment, 19 Dec 2026 (multiple hotels / split stays).** The member asked for plans that can include more than one hotel, with split stays, e.g. a 5-day trip from Kolkata that selects one hotel in Sliguri and one in Darjeeling, with the Darjeeling stay for 2 days. This supersedes Q20's "one hotel per trip" and removes the "Multiple hotels per trip, split stays, room upgrades" not-building row. New rules: a plan may store several selected hotels (a `hotels` list, with the legacy `hotel` kept as the first), and each itinerary day may carry an optional `hotelId` (the offerId or hotelId of a hotel from the search results; it becomes binding when that hotel is selected). A day references at most one hotel; unassigned days have no hotel. Daily road routes anchor each day at that day's assigned hotel (the first/legacy hotel when a day has none). The example was checked for feasibility with public geocoding/OSRM: all three places resolve and every pair has a road route (Kolkata→Sliguri ≈ 752 km / ~613 min; Sliguri→Darjeeling ≈ 845 km / ~663 min; Kolkata→Darjeeling ≈ 636 km / ~498 min). Decisions recorded as Q51–Q53; affected sections annotated below.
+
+> **Amendment, 19 Dec 2026 (multi-hotel chat selection and day changes — member clarification).** The member confirmed two product rules for the multiple-hotel amendment above. First, hotels found by the chat agent for another place must stay visible and selectable: the plan's **Hotels** section lists the offers from the agent's searches, grouped by searched place/day, with a **Select & verify** action on each offer; the chat reply names the hotels found and points to the Hotels section. Offers cannot exist only in saved data or the agent trace. Second, each day's hotel is shown by name (or "not selected yet" when its referenced offer has not been selected), and the traveller can change any day's hotel among the searched offers or selected stays; the change persists and recomputes that day's route. A chat refinement must preserve existing selected hotels, day hotel assignments and previous offers unless the instruction changes them. The zero-state on a fresh app load/refresh remains: search results start cleared, but the zero state must not hide offers produced by a chat refinement in the active session. Decisions recorded as Q54–Q56.
+
 > **Read §2 first.** Every question is decided, and the five flag-points you were asked to confirm are confirmed: **A15** (a single-day trip is allowed), **A17** ("1 month" = one calendar month from the start date), **A18** (the horizon ends at the last day of the calendar year after next), **A19** (per-day volume is fixed by the sample itinerary), **A21** (the daily figure is for one person, accommodation included). What is left is supply, not decision — §8.
 
 **A note on wording.** Your idea is quoted verbatim in §1, including the product words inside it. Outside quotation marks this document names no technology. The product name is **Travio** (Q38).
 
-**Decided:** Q1 traveler · Q2 weather + live hotel rates/availability (amended 1 Dec) · Q3b type-ahead location; only location and dates mandatory · Q4 download + Supabase storage · Q5 day-by-day with meals, travel time, estimated non-hotel costs · Q6 one destination · Q7 weather gap → plan continues with a note; total generation failure → generic error, no plan · Q8b sightseeing as generated prose · Q9 current-to-future dates, ≤ 1 month, ≤ next 2 years · Q11 wording chosen by the assistant · Q12 product name **Travio** · Q13 regenerate only · Q15 currency (amended by Q34) · Q16 child ages · Q17 rooms auto-split · Q18 preference checkboxes · Q19 purpose affects plan and hotels · Q20 one live hotel per trip · Q21 real price display · Q22 prebook verify + immediate booking via our own gateway · Q23 nationality selector · Q24 sandbox for now · Q25 daily estimate excludes hotel · Q26 checkout day after end · Q27 on-demand hotel and room photos (12 + 4) · Q28 in-page photo popup · Q29 Excel or PDF, two buttons · Q30 A4 PDF with one hotel photo · Q31 text-only Excel with hotel details · Q32 no offer IDs or hotel links in downloads (bookingId/confirmation code may appear) · Q33 photo limits, lazy load and labelled failure · Q34 five-currency selector · Q35 neutral download buttons · Q36 daily spend in the plan currency · Q37 per-night budget range and best-value recommendation · Q38 Travio name and supplied logo · Q39 Travelocity-inspired layout without its features · Q40 LLM-driven bounded research loop · Q41 tool limits and partial plan · Q42 autonomous run with live trace, manual prebook · Q43 verified tool-calling model · Q44 booking and payment via our own gateway · Q45 send the chosen download to the user's email (Composio Gmail connector) · **Q47 autocomplete route origin, selected arrival airport for fly-and-rent, optimized daily road routes through geocoded itinerary stops, and OpenStreetMap route links with provider durations**. *(Q8, Q15, Q15b and Q25's USD-only rule were superseded on 1 Dec / 2 Dec; Q12 was superseded on 3 Dec by Q38.)*
+**Decided:** Q1 traveler · Q2 weather + live hotel rates/availability (amended 1 Dec) · Q3b type-ahead location; only location and dates mandatory · Q4 download + Supabase storage · Q5 day-by-day with meals, travel time, estimated non-hotel costs · Q6 one destination · Q7 weather gap → plan continues with a note; total generation failure → generic error, no plan · Q8b sightseeing as generated prose · Q9 current-to-future dates, ≤ 1 month, ≤ next 2 years · Q11 wording chosen by the assistant · Q12 product name **Travio** · Q13 regenerate only · Q15 currency (amended by Q34) · Q16 child ages · Q17 rooms auto-split · Q18 preference checkboxes · Q19 purpose affects plan and hotels · Q20 one live hotel per trip (amended 19 Dec: multiple hotels / split stays allowed) · Q21 real price display · Q22 prebook verify + immediate booking via our own gateway · Q23 nationality selector · Q24 sandbox for now · Q25 daily estimate excludes hotel · Q26 checkout day after end · Q27 on-demand hotel and room photos (12 + 4) · Q28 in-page photo popup · Q29 Excel or PDF, two buttons · Q30 A4 PDF with one hotel photo · Q31 text-only Excel with hotel details · Q32 no offer IDs or hotel links in downloads (bookingId/confirmation code may appear) · Q33 photo limits, lazy load and labelled failure · Q34 five-currency selector · Q35 neutral download buttons · Q36 daily spend in the plan currency · Q37 per-night budget range and best-value recommendation · Q38 Travio name and supplied logo · Q39 Travelocity-inspired layout without its features · Q40 LLM-driven bounded research loop · Q41 tool limits and partial plan · Q42 autonomous run with live trace, manual prebook · Q43 verified tool-calling model · Q44 booking and payment via our own gateway · Q45 send the chosen download to the user's email (Composio Gmail connector) · **Q47 autocomplete route origin, selected arrival airport for fly-and-rent, optimized daily road routes through geocoded itinerary stops, and OpenStreetMap route links with provider durations** · Q51–Q56 multiple hotels / split stays, chat-discovered hotel offers and manual per-day hotel changes. *(Q8, Q15, Q15b and Q25's USD-only rule were superseded on 1 Dec / 2 Dec; Q12 was superseded on 3 Dec by Q38.)*
 Supply remains: a sample itinerary (which fixes the per-day volume, A19), the original Travio logo file in a usable resolution (A36), and the Stripe publishable key (the secret key is supplied). Every other question and flagged assumption is confirmed.
 
 ---
@@ -114,7 +120,7 @@ Field validation for the two mandatory inputs stays specific (A16). Consequence,
 
 **Q19 — Purpose of travel → ITINERARY AND HOTEL RANKING.** One choice: Leisure or Work. Leisure favours later starts and central, high-rated hotels. Work favours efficient days, quieter hotels and notes workspace or late check-in only where the live hotel data supports it. The purpose never invents facts.
 
-**Q20 — Hotels → ONE HOTEL PER TRIP, FROM LIVE OFFERS; THE TRAVELLER SELECTS AND VERIFIES.** The hotel search is now one of the agent's tools (Q40). Its real offers are shown with photo, stars, rating, address and total stay price; the LLM may mark one as its recommendation, but the traveller still selects it and clicks **Select & verify price**. Every day of the plan references that hotel; there is no model-invented hotel and no hotel tier. A plan can be generated before a hotel is chosen; the hotel appears as "not selected yet" until chosen.
+**Q20 — HOTELS → ONE OR MORE HOTELS FROM LIVE OFFERS; THE TRAVELLER SELECTS AND VERIFIES.** The hotel search is one of the agent's tools (Q40). Its real offers are shown with photo, stars, rating, address and total stay price; the LLM may mark one as its recommendation, but the traveller still selects them and clicks **Select & verify price**. Every day may reference one of the hotels from the search results (per-day `hotelId`, the offerId or hotelId); it becomes binding when that hotel is selected. There is no model-invented hotel and no hotel tier. A plan can be generated before any hotel is chosen; unselected hotels appear as "not selected yet" until chosen. Multiple hotels are allowed as split stays (19 Dec amendment). All offers returned by the agent for every searched place remain visible in the Hotels section until the traveller leaves the plan, and each day's hotel can be changed among searched offers or selected stays (Q54–Q56).
 
 **Q21 — Hotel price display → STAY TOTAL + PER NIGHT, IN THE CHOSEN CURRENCY.** The main figure is the Nuitee `retailRate.total` for all rooms and the whole stay, in the currency chosen for the trip (Q34). Beneath it: "about X per night", computed from the same total and night count and labelled as an average. A line states taxes/fees exactly as returned by Nuitee. **The app never converts**: Nuitee is asked for the chosen currency; if it cannot return that currency, no price is shown.
 
@@ -196,7 +202,7 @@ Field validation for the two mandatory inputs stays specific (A16). Consequence,
 1. One screen with a location type-ahead, a date picker, adults, children (with one age picker per child), rooms, work/leisure, preference checkboxes (interests + pace), and a nationality selector. No free-text preference exists.
 2. Validation refusing a submission missing location, dates, adult count, a child age, or a nationality, with a specific reason for each; refusing parties over 5 rooms or 9 guests; dates outside Q9's window are refused. Interests and pace are optional.
 3. A live weather lookup for the selected location and every date inside the live forecast window; dates beyond it are a labelled gap (Q7), not an error.
-4. An agent-driven live Nuitee hotel search for the destination, stay dates and occupancy, showing up to 10 offers with photo, stars, rating, address and total stay price in the chosen currency; the list is filtered to the traveller's optional nightly range, one in-range hotel may be marked as the AI recommendation (validated against the tool result), and the traveller selects and verifies one. One hotel per trip (Q20, Q37, Q40, Q42).
+4. An agent-driven live Nuitee hotel search for the destination, stay dates and occupancy, showing up to 10 offers with photo, stars, rating, address and total stay price in the chosen currency; the list is filtered to the traveller's optional nightly range, one in-range hotel may be marked as the AI recommendation (validated against the tool result), and the traveller selects and verifies one or more hotels (Q20, Q37, Q40, Q42; multiple hotels / split stays allowed since 19 Dec).
 5. Real photos: up to 12 Nuitee hotel photos per gallery, loaded on demand, plus up to 4 photos of the selected offer's mapped room; every photo opens in an in-page modal with caption, previous/next, keyboard support and a close control (Q27, Q28, Q33).
 6. A Prebook verification of the selected offer, showing the final price and availability; if the price moved, the new price is shown with a plain note. Then the booking flow: pay with the own gateway, then a booking form with the traveller's details (used for the holder and for every room's guest entry), then the hotel API's `/rates/book`. Guest details are collected only for the booking form.
 7. A day-by-day itinerary from the inputs plus whatever weather is available, using the assistant's knowledge for places and meals. Each day carries: meals, travel time, one estimated **non-hotel spend per person for that day in the chosen currency**, and generated sightseeing prose. The selected hotel applies to every day.
@@ -214,6 +220,7 @@ Field validation for the two mandatory inputs stays specific (A16). Consequence,
 19. Day one starts at the selected origin/arrival airport and ends at the selected hotel; later days start and end at that hotel. Estimated road duration excludes flights, traffic, parking and airport waiting. A failed free map lookup shows a labelled unavailable state, never a made-up 30-minute estimate.
 
 20. For each ready route, offer an alternative Google Maps directions link that preserves all points in order, splitting into mobile-safe consecutive legs if needed. Offer a KML download of ready daily route geometry and points for manual import into Google My Maps.
+21. Two downloads, **Excel** and **PDF** (Excel always available; PDF only once the plan is finalized). **Excel** and **Excel sent to my email** are always available, even for a draft or pending-approval plan; **PDF** and **PDF sent to my email** are available only after the approver approves. "Send to my email" is also gated: the email is only offered once the plan is finalized. the traveller requests one from the plan, an approval email is sent to the fixed approver address, and the approver approves or rejects with one-click links. Approve sets the plan `finalized`; reject leaves the plan `draft`.
 
 **Rules confirmed and now locked:**
 - A single-day range is allowed. The maximum is one calendar month from the start date. The horizon ends at the last day of the calendar year after next (A15, A17, A18). The hotel stay is the same range; checkout is the day after the end date (Q26).
@@ -221,6 +228,7 @@ Field validation for the two mandatory inputs stays specific (A16). Consequence,
 - The daily figure is the estimated **non-hotel** spend for one person for that day in the plan's currency, meals and local transport only (Q25, Q36), and the label says so. The hotel is priced separately from live Nuitee data (Q21).
 - Hotel money is never estimated, rounded to a fake precision, or converted. It is shown exactly as Nuitee returned it, in the chosen currency, with the time of the search. If Nuitee returns no price, no price is shown.
 - Occupancy sent to Nuitee is exactly the summary the traveller saw: rooms, adults per room, and every child's age (Q16, Q17).
+- A chatbot refinement is a regeneration: each refinement creates a new plan version; the previous version stays in the saved list (Q13 as amended).
 
 Nothing here is expanded beyond what the idea and your answers state.
 
@@ -234,7 +242,7 @@ This is the list to read back to the client.
 |---|---|
 | Booking without the own-gateway payment, or own-gateway payment without the book call | Not in scope (Q44); the card is handled by the own gateway, and the booking is created only after payment succeeds and the booking form is complete. |
 | Live flight booking, flight routing, train/transit routing, live traffic or guaranteed arrival times | Q47 covers only best-effort, map-derived road routes between itinerary stops; flights and real-time traffic remain outside scope. |
-| Multiple hotels per trip, split stays, room upgrades | One hotel per trip from one live search (Q20). |
+| Multiple hotels per trip, split stays, room upgrades | Only multiple hotels from live offers are added (19 Dec amendment); room upgrades remain out. |
 | Verified prices, quotes, live rates | Costs are estimates by construction. The hotel price is live but not a quote: the prebook price is treated as final for the verified state, the booking total is shown once a booking is created, and availability can change. |
 | Hotel tiers (budget / mid / premium) | Replaced by real offers with real prices (Q20). |
 | Numeric hotel price ranges or fabricated band thresholds | The price is the exact Nuitee total, never a made-up range. |
@@ -249,8 +257,8 @@ This is the list to read back to the client.
 | Free-typed locations and free-text preferences | **Q3b, Q18.** |
 | Specific diagnostics on failure | **Q7:** one generic message when generation fails. Weather and hotel failures are labelled states, not the generic message. |
 | Long-range or historical weather | The live source forecasts a limited window. Days outside it are marked unavailable (Q7). |
-| Editing the itinerary after it is generated | **Q13: regenerate only.** |
-| Keeping the previous plan when regenerating | Regenerating no longer destroys it: the previous plan stays in the saved list (26 Nov amendment). Nothing can be edited. |
+| Editing the itinerary after it is generated | **Q13: regenerate only.** *(Amended 15 Dec 2026: a chatbot refinement is a regeneration — each refinement creates a new version; the previous version stays saved.)* |
+| Keeping the previous plan when regenerating | Regenerating no longer destroys it: the previous plan stays in the saved list (26 Nov amendment). A chatbot refinement is also a regeneration (15 Dec). |
 | Accounts, login | Q1. Plans are saved anonymously; there is no identity and no way to claim a plan. |
 | Sharing or collaboration | Not in the idea. |
 | Visa, entry, safety, insurance, medical advice | Regulated and high-liability. |
@@ -340,6 +348,7 @@ Numbers are **proposed targets** (A9) until confirmed.
 ---
 
 34. **Google map interoperability:** every ready route has Google Maps links covering all ordered points in sequential legs of at most three intermediate waypoints; the KML imports into My Maps with one folder per ready day, its route geometry and all provider-backed stop placemarks; unavailable days are not represented as routes.
+35. **Refinement loop:** in a 10-run audit, every chat message that changes the plan produces a valid new version (Plan schema + label check pass), the refined plan is the one shown, the previous version remains in the saved list, the chat transcript is stored with the plan, an unparseable request changes nothing, and routes still use the selected hotel's coordinates (or the selected starting location when no hotel is chosen).
 
 ## 8. Open dependencies
 
@@ -432,6 +441,44 @@ The PDF cover uses navy with the reversed lockup or the Travio wordmark in white
 
 ---
 
+## 10. Agentic refinement loop (added 15 Dec 2026)
+
+**Q49 — Refinement → REGENERATION, NEW VERSION.** After a plan exists, the traveller can ask for changes in natural language in a chatbot-style section in the search result panel: "make day 2 more relaxed", "move the museum to day 3", "add a coffee stop near the hotel", "switch to the cheaper hotel", or change an input such as pace or interests. Each request creates a **new plan version**; the refined plan replaces the one on screen; the previous version stays in the saved list. Nothing is edited in place. Q13 is amended: a chatbot refinement is a regeneration.
+
+**Q50 — Refinement runs the same research loop.** A refinement is submitted like a form submission: the backend takes the stored plan row, applies the input overrides the user also changed (start, end, pace, interests, currency; the destination stays locked to the stored plan), and runs the same agent loop (resolve_place, get_weather, search_hotels) with the user's message as the refinement instruction. The model sees the current plan context — including the selected hotels, existing offers and per-day hotel assignments — and the instruction. The returned plan still follows the Plan schema contract and the label check. When a hotel is selected for the plan, the day routes are recomputed from the selected hotel's coordinates (per day's assigned hotel when present); the chatbot may also change the hotel (choose another offer from the search results). A refinement that searches hotels for another place must surface those offers in the Hotels section and name them in the chat reply (Q54–Q55); existing selected hotels, day assignments and offers are carried forward unless the instruction changes them (Q51–Q56). Hotel selection, verification and prebook remain manual.
+
+Chat input contract: the message is natural language (no fixed grammar); it must be non-empty and at most 500 characters; an unparseable or unknown request produces a clear message and no plan change.
+
+Chat transcript: messages and refinement instructions are stored with the plan (new additive `chat` field on the plans row).
+
+Chat UI: in the search result panel, a collapsible chat panel and a fixed chat bar.
+
+---
+
+## 11. Multiple hotels / split stays (added 19 Dec 2026)
+
+**Q51 — MULTIPLE HOTELS AND SPLIT STAYS.** A plan may include more than one hotel from live Nuitee offers, e.g. one hotel in Sliguri and another in Darjeeling on the same trip. The saved row keeps a `hotels` list with selected offer snapshots, and the legacy `hotel` field mirrors the first selected hotel. All hotels are real offers from the agent's or traveller's searches; no model-invented hotel is allowed.
+
+**Q52 — PER-DAY HOTEL REFERENCE.** Each itinerary day may carry an optional `hotelId` that references a hotel from the search results by either its `offerId` or its `hotelId` (both must resolve identically everywhere). A day references at most one hotel. The referenced hotel becomes binding when the traveller selects and verifies it; until then it is shown by its offer name with a "not selected yet" state. Unassigned days have no hotel.
+
+**Q53 — ROUTES AND EXPORTS FOR MULTIPLE HOTELS.** Daily road routes anchor at that day's assigned and selected hotel (or the first/legacy selected hotel when the day has none). Route recomputation happens when a hotel is selected or a day's hotel changes. Excel and PDF exports list every selected hotel, using public facts only and no supplier IDs or booking links (Q32).
+
+**Q54 — CHAT-DISCOVERED HOTELS STAY SELECTABLE.** When a chat refinement searches hotels for the destination or an additional place, every returned offer is stored on the plan's `hotel_offers` and shown in the Hotels section grouped by searched place (or day), with photo, stars, rating, address, stay total and a **Select & verify** action. A fresh app load or page refresh still starts with the zero state and cleared search results; however, a refinement in the active session must display its new offers rather than hiding them behind the zero state. Previously found offers are preserved and merged (deduplicated) across refinements, not discarded.
+
+**Q55 — CHAT REPLY SUMMARISES HOTEL OPTIONS.** The assistant reply in the plan chat names the hotels found for an additional place (at least hotel names, place and price, with a count) and tells the traveller to choose them in the Hotels section. The chat does not need inline booking controls; selection, verification and prebook remain manual in the Hotels section.
+
+**Q56 — MANUAL PER-DAY HOTEL CHANGE.** Each day row shows its assigned hotel by name when it resolves to a selected hotel or a searched offer, and "not selected yet" / "no hotel assigned" otherwise. The traveller can change a day's hotel with a picker containing the searched offers and selected stays (or clear it); the change is saved to the plan and recomputes that day's route. Selecting a hotel adds it to `hotels` without removing other selected hotels.
+
+---
+
+## 12. Plan approval (added 20 Dec 2026)
+
+**Q57 — PLAN APPROVAL GATE.** A new plan starts as `draft`. The traveller can request approval from a plan (in-app button and status line). The backend then generates a secret token, sets the plan to `pending_approval`, and emails a one-click **approve** / **reject** link to the fixed approver address. Approve sets the plan to `finalized`; reject leaves the plan `draft`. The PDF download and the email send are available only on a finalized plan; only the Excel download is always available. Any content change on a finalized plan resets it to `draft` (so the PDF is blocked again, and a new approval request is needed). The approval request can be re-sent anytime the plan is `draft` or `pending_approval`. The decision links are public (they carry a secret token); the internal-token middleware exempts `/api/v1/approval/`.
+
+**D61 (Q57) — Approve sets `finalized`; reject sets `draft`; a request resets a `finalized` plan to `draft`.** The plan row stores `status`, `approval_token`, `approval_requested_at`, `approval_decision`, `approval_decided_at`, and an `approval_log`. A plan change (hotel selection or a day hotel change) on a finalized plan resets it to `draft`. Existing rows are backfilled as `finalized` with `approval_decision='approved'`.
+
+---
+
 ## Assumptions — everything a real client would have told us
 
 Answered items are recorded as decisions and stay in the list so nothing silently disappears.
@@ -463,7 +510,7 @@ Answered items are recorded as decisions and stay in the list so nothing silentl
 - **D23 (was Q17) — Auto-split guests across rooms, with the summary shown; 1–5 rooms, 1–9 guests.** Confirmed 1 Dec.
 - **D24 (was Q18) — Preference is a fixed checkbox set: eight interests and one pace; no free text.** Confirmed 1 Dec.
 - **D25 (was Q19) — Purpose (leisure/work) affects both the itinerary and hotel ranking.** Confirmed 1 Dec.
-- **D26 (was Q20) — One hotel per trip, selected by the traveller from up to 10 live Nuitee offers.** No model-invented hotels and no tiers. Confirmed 1 Dec.
+- **D26 (was Q20) — One hotel per trip, selected by the traveller from up to 10 live Nuitee offers.** No model-invented hotels and no tiers. Confirmed 1 Dec. *(Superseded 19 Dec: multiple hotels / split stays allowed — Q20 as amended.)*
 - **D27 (was Q21) — Hotel price shows the stay total in the chosen currency, a per-night average and the taxes/fees Nuitee returns.** No conversion, no rounding to invented precision. Confirmed 1 Dec; currency added by D40.
 - **D28 (was Q22) — Prebook verifies the selected offer only; no booking, payment or guest personal data.** Confirmed 1 Dec. *(Superseded 10 Dec by Q44: booking and payment via our own gateway, with guest details collected for the booking form.)*
 - **D29 (was Q23) — Nationality is a country selector defaulting to India (IN).** Confirmed 1 Dec.
@@ -488,6 +535,15 @@ Answered items are recorded as decisions and stay in the list so nothing silentl
 - **D48 (was Q41) — 6 rounds / 8 calls / 2 hotel searches / 180 s; partial plan and labelled tool failures.** Confirmed 5 Dec.
 - **D49 (was Q42) — Autonomous run with live SSE timeline, cancel/retry, UI-only trace, validated AI hotel recommendation, manual Prebook.** Confirmed 5 Dec.
 - **D50 (was Q43) — Tool-capable model must pass a reliability harness; pin the model/version; deterministic fallback until then.** Confirmed 5 Dec.
+- **D53 (was Q49) — A chatbot refinement is a regeneration: each refinement creates a new plan version; the previous version stays in the saved list.** Confirmed 15 Dec.
+- **D54 (was Q50) — A refinement re-runs the same research loop with the user's message as the instruction; plan inputs may change (dates, pace, interests, currency) and are validated with the existing input contract; routes are recomputed from the selected hotel's coordinates; the chat transcript is stored with the plan.** Confirmed 15 Dec.
+- **D55 (Q51) — Multiple hotels / split stays are allowed from live offers; `hotels` stores every selected snapshot and legacy `hotel` mirrors the first.** Confirmed 19 Dec.
+- **D56 (Q52) — Each day may reference at most one hotel by `offerId` or `hotelId`; the reference binds when that hotel is selected ("not selected yet" before that).** Confirmed 19 Dec.
+- **D57 (Q53) — Daily routes anchor at the day's assigned selected hotel; exports list every selected hotel with public facts only.** Confirmed 19 Dec.
+- **D58 (Q54) — Chat-discovered offers stay visible in the Hotels section (grouped by place/day) with Select & verify; offers are merged and preserved across refinements; the load/refresh zero state does not hide offers from a refinement in the active session.** Confirmed 19 Dec.
+- **D59 (Q55) — The chat assistant reply names the hotels found for an additional place and points to the Hotels section; inline chat booking controls are not required.** Confirmed 19 Dec.
+- **D60 (Q56) — Day rows show their hotel by name/not-selected state and let the traveller change a day's hotel among searched offers or selected stays; the change persists and recomputes routes.** Confirmed 19 Dec.
+- **D61 (Q57) — Approve sets `finalized`; reject sets `draft`; a plan change on a finalized plan resets it to `draft`; PDF download, PDF email and the email send are gated on `finalized`; only the Excel download is ungated.** Confirmed 20 Dec.
 
 ### Assumptions still in force (recorded so they stay visible)
 

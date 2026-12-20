@@ -132,7 +132,7 @@ async def call_model(req: CreatePlanRequest, weather: dict[str, Weather]) -> Pla
 Rules, all mandatory:
 - Write in English.
 - Exactly one day object per date listed, in order, starting {req.start} and ending {req.end}.
-- There is NO hotel field in the reply. Do not name a hotel or mention hotel prices, rates, availability or booking.
+- A day may carry an optional hotelId (the offerId or hotelId of a hotel from a search result). A day references at most one hotel. Do not name a hotel or mention hotel prices, rates, availability or booking unless the day has a hotelId.
 - cost is ONE estimated number per person for that day, in {req.currency}, covering meals and local transport ONLY. It must exclude accommodation. Never write a price, rate, per-night figure, currency amount, quote or availability anywhere else. The only number allowed is cost.
 - meals: exactly 2 short suggestions, no prices. travelTime: one short string. sightseeing: 2 to 3 sentences of suggestions, not verified facts, no prices.
 - stops: up to 5 restaurant or attraction names fitting that day's sightseeing, tagged by kind. Do not invent addresses or coordinates; the map provider will verify each name.
@@ -257,6 +257,7 @@ async def create_plan(req: CreatePlanRequest) -> dict:
         "budget_min": req.budget_min,
         "budget_max": req.budget_max,
         "hotel": None,
+        "hotels": [],
         "source": "model",
         "plan": plan.model_dump(by_alias=True),
     }

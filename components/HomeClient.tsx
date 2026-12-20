@@ -38,12 +38,21 @@ export default function HomeClient({ initialRows }: { initialRows: PlanRow[] }) 
     scrollToPlan(row.id);
   }
 
+  function updateRow(row: PlanRow) {
+    setRows((prev) => prev.map((item) => (item.id === row.id ? row : item)));
+  }
+
   return (
     <>
       <PlanForm onPlanReady={select} />
 
       {selected ? (
-        <PlanView row={selected} key={selected.id} />
+        <PlanView
+          row={selected}
+          onPlanRefined={select}
+          onRowUpdated={updateRow}
+          key={selected.id}
+        />
       ) : (
         <section className="plan-zero" id="plan" aria-label="Plan results">
           <p className="eyebrow">Your itinerary</p>

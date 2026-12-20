@@ -50,6 +50,7 @@ export const HotelOfferSchema = z.object({
   currency: z.enum(CURRENCY_VALUES),
   taxes: z.array(TaxLineSchema).default([]),
   searchedAt: z.string().min(1),
+  place: z.string().nullable().optional(),
 });
 
 export type HotelOffer = z.infer<typeof HotelOfferSchema>;
@@ -338,6 +339,107 @@ export function nearestOffers(
       return a.perNight - b.perNight;
     })
     .slice(0, limit);
+}
+
+export type HotelRef = {
+  offerId?: string | null;
+  hotelId?: string | null;
+  place?: string | null;
+};
+
+export type HotelDayRef = {
+  date: string;
+  hotelId?: string | null;
+};
+
+export type HotelPlaceGroup = {
+  place: string;
+  offers: HotelOffer[];
+  days: number[];
+};
+
+export function daysForHotel(days: HotelDayRef[], item: HotelRef): number[] {
+  const ids = [item.offerId, item.hotelId].filter(
+    (value): value is string => typeof value === "string" && value.length > 0,
+  );
+  if (ids.length === 0) return [];
+  const out: number[] = [];
+  days.forEach((day, index) => {
+    if (day.hotelId && ids.includes(day.hotelId)) out.push(index + 1);
+  });
+  return out;
+}
+
+export function dayRangeLabel(days: number[]): string {
+  const sorted = [...new Set(days)].sort((a, b) => a - b);
+  if (sorted.length === 0) return "";
+  if (sorted.length === 1) return `Day ${sorted[0]}`;
+  const contiguous =
+    sorted.length === sorted[sorted.length - 1] - sorted[0] + 1;
+  if (contiguous) return `Days ${sorted[0]}–${sorted[sorted.length - 1]}`;
+  return `Days ${sorted.join(", ")}`;
+}
+
+export function groupOffersByPlace(
+  offers: HotelOffer[],
+  days: HotelDayRef[],
+  selected: HotelRef[],
+  destination: string,
+): HotelPlaceGroup[] {
+  const placeByKey = new Map<string, string>();
+  for (const item of [...selected, ...offers]) {
+    const place = typeof item.place === "string" ? item.place.trim() : "";
+    if (!place) continue;
+    if (item.offerId) placeByKey.set(item.offerId, place);
+    if (item.hotelId) placeByKey.set(item.hotelId, place);
+  }
+
+  const destinationName = destination.trim();
+  const placeFor = (item: HotelRef): string => {
+    const own = typeof item.place === "string" ? item.place.trim() : "";
+    if (own) return own;
+    return (
+      (item.offerId && placeByKey.get(item.offerId)) ||
+      (item.hotelId && placeByKey.get(item.hotelId)) ||
+      destinationName
+    );
+  };
+  for (const item of offers) {
+    const place = placeFor(item);
+    if (item.offerId && !placeByKey.has(item.offerId)) {
+      placeByKey.set(item.offerId, place);
+    }
+    if (item.hotelId && !placeByKey.has(item.hotelId)) {
+      placeByKey.set(item.hotelId, place);
+    }
+  }
+
+  const groups = new Map<string, HotelPlaceGroup>();
+  for (const offer of offers) {
+    const place = placeFor(offer);
+    const group = groups.get(place) ?? { place, offers: [], days: [] };
+    group.offers.push(offer);
+    groups.set(place, group);
+  }
+  days.forEach((day, index) => {
+    const ref = day.hotelId?.trim();
+    if (!ref) return;
+    const place = placeByKey.get(ref);
+    if (!place) return;
+    const group = groups.get(place);
+    if (group) group.days.push(index + 1);
+  });
+
+  const rank = (group: HotelPlaceGroup): number =>
+    group.place === destinationName ? 0 : group.days.length > 0 ? 1 : 2;
+  return [...groups.values()].sort((a, b) => {
+    const byRank = rank(a) - rank(b);
+    if (byRank !== 0) return byRank;
+    const dayA = a.days[0] ?? Number.MAX_SAFE_INTEGER;
+    const dayB = b.days[0] ?? Number.MAX_SAFE_INTEGER;
+    if (dayA !== dayB) return dayA - dayB;
+    return a.place.localeCompare(b.place);
+  });
 }
 
 export type Booking = {

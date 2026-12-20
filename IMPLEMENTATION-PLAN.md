@@ -14,6 +14,10 @@ This document answers one question: **in what order, and what is demonstrable at
 
 > **Amendment, 1 Dec 2026 — Phase E, photos and both downloads.** The member added real hotel and room photos with a click-to-expand popup, and a choice of Excel or PDF. Feasibility was verified: `/data/hotel` returned 57 hotel photos and 7 rooms with photos, the rate's `mappedRoomId` matched a room ID, and image URLs returned 200 JPEG. Phase E adds the gallery, the viewer, the PDF route and the two-button download. Decisions: PRD Q27–Q33. Design: `TECH-STACK.md` §3.11 and §3.20. `pdf-lib` is the chosen PDF library and is **not yet run** — Step 18's verify line is what retires that.
 
+> **Amendment, 15 Dec 2026 — Phase I, agentic refinement loop.** The member asked for an agentic loop in the search result/build itinerary: a chatbot-style section in the plan result panel takes natural-language input and refines or changes the plan, including day-to-day activity changes relative to the selected hotel (or a new hotel choice). Decisions: PRD Q49–Q50. Design: `TECH-STACK.md` §3.21. Phase I is Step 29 onward.
+
+> **Amendment, 19 Dec 2026 — Phase J, multi-hotel selection through chat.** The member confirmed designs for the 19 Dec multiple-hotels amendment: chat-discovered offers must appear in the **Hotels** section grouped by place/day with Select & verify, while the chat reply names the found hotels and points to that section; each day row shows its hotel by name (or "not selected yet") and lets the traveller change it among searched offers/selected stays, with persistence and route recomputation; refinements preserve selected hotels, prior offers (merged/deduplicated) and unchanged day assignments. A fresh load/refresh keeps the zero state, but it must not hide offers from a refinement in the active session. Decisions: PRD Q51–Q56. Design: `TECH-STACK.md` §3.23. Phase J is Steps 33–36 (built after Phase I).
+
 **The order in one line:** deploy something, then lock the input, then lock the output shape, then make it real, then protect it, then let people take it away, then polish, then prove it. The two unknowns that could invalidate everything (can a real plan be produced, and are the labels actually enforced) are retired by **Step 4**, before export, polish, or any audit is built on top.
 
 ---
@@ -380,6 +384,88 @@ This document answers one question: **in what order, and what is demonstrable at
 
 ---
 
+## Phase I — Agentic refinement loop (added 15 Dec 2026)
+
+**Order:** transcript storage first (additive), then the refine endpoint, then the chat UI, then audits. Each step's "See" line is the phone gate.
+
+**Implementation status:** completed locally on 18 Dec (route item 9; Steps 29–32; verified through the BFF and unit tests).
+
+### Step 29 — chat transcript column (additive)
+
+**Build:** add an additive `chat` column to the `plans` table: an array of `{role: "user" | "assistant", text: string, planId?: string}`. Existing rows read unchanged.
+
+**See:** existing plan rows read unchanged.
+
+**Verify:** migration applied; existing plans read fine.
+
+### Step 30 — refine endpoint (additive)
+
+**Build:** `POST /api/v1/plans/{plan_id}/refine` with `{plan_id, message, overrides?}`. Validate the message (non-empty, at most 500 characters) and the overrides (same input contract as the form: start/end date rules, pace, interests, currency; the destination stays locked). Load the plan row, merge the overrides with the stored inputs, run the existing agent loop with the message as the refinement instruction, validate the returned plan (Plan schema + label check), re-run the route pass if a hotel is selected (routes use the hotel's coordinates), and save the refined plan as a **new version** (new plan id). An unparseable or unknown request returns a clear message and changes nothing.
+
+**See:** on the phone, open a plan, send "make day 2 more relaxed" in the chat, the plan switches to a new version; the previous version is still in the saved list.
+
+**Verify:** unit tests on message validation and override merge; a real run producing a valid new version.
+
+> **Extended by Phase J (Steps 33–36):** the stored context also includes selected hotels, existing offers and day assignments; previous offers are merged/preserved, and a refinement that searches another place surfaces offers in Hotels plus a chat summary.
+
+### Step 31 — chat UI (additive)
+
+**Build:** in the plan result area, a collapsible chat panel and a fixed chat bar. The message input refuses empty and longer than 500 characters. Each message is sent to the refine endpoint; the transcript is stored with the plan (Step 29 field). The plan view switches to the new version's plan id when the refinement succeeds.
+
+**See:** on the phone, the chat is reachable from the plan panel at 375 px; the plan updates to the refined version.
+
+> **Extended by Phase J (Steps 33–36):** after a refinement finds hotels for another place, the chat summary names them and the Hotels section shows them ready to select; day rows show/edit their hotel.
+
+### Step 32 — audits (additive)
+
+**Build:** Playwright for a chat message ("make day 2 more relaxed") -> new plan version, previous version still in the list; an unknown request changes nothing; with a hotel selected the routes are recomputed from the hotel coordinates.
+
+---
+
+## Phase J — multi-hotel selection through chat (added 19 Dec 2026)
+
+**Order:** backend preservation/context + day-hotel endpoint first, then surface offers in Hotels + chat summary, then the per-day picker and route recompute, then audits. Each step's "See" line is the phone gate. Existing zero-state on load/refresh remains.
+
+### Step 33 — refine preservation, hotel context and day-hotel endpoint
+
+**Build:** update `refine.py` and `agent.py`:
+- `build_refinement_context` includes the current selected hotels (`hotels`/`hotel`), the searched offers from `hotel_offers` (name/place/ids), and each day's `hotelId` assignment, in addition to the existing day summary.
+- A refinement merges the new run's `hotel_offers` with the stored `hotel_offers` (dedupe by `offerId` and `hotelId`) instead of replacing them; it preserves the stored selected `hotels`/legacy `hotel` and carries forward an unchanged day's `hotelId` when the model omits it; validation runs before persisting/updating and does not leave an orphan version on failure.
+- Normalize hotel identity everywhere (`app/hotels.py`, `apply_routes.py`, `routing.py`, refine/select paths): a single resolver maps both `offerId` and `hotelId`; `hotel_ids` collects both; the route map keys both aliases; the agent `search_hotels` public result includes both IDs or a documented canonical alias so `day.hotelId` resolves.
+- Add `POST /api/v1/plans/{id}/day-hotel` body `{date, hotelId?}`: validate date exists in `plan.days`, resolve `hotelId` against selected `hotels` or `hotel_offers` (or null to clear); update `plan.days[].hotelId`; persist; recompute routes via `apply_hotel_routes`; return the updated row. A route failure keeps the assignment and marks routes unavailable; unknown date/hotel returns 400 and changes nothing.
+
+**See:** a plan with a second-place refinement keeps its previously found offers and selected hotel; a `curl` to day-hotel changes day 2's hotel and the saved row's `hotelId`/route points reflect it.
+
+**Verify:** backend tests for refine merge/preservation (including a follow-up refine that makes no hotel search), both-ID validation and route anchoring with distinct real-shaped `offerId`/`hotelId`, and day-hotel 200/400/route-failure paths; existing `test_refine_endpoint.py` updated with offers/hotels/day assignments.
+
+### Step 34 — show chat-discovered offers in Hotels and name them in chat
+
+**Build:**
+- `HotelSection` seeds and renders `row.hotel_offers` after a plan generation or refinement in the active session, grouped by searched place/day (each card keeps photo, stars, rating, address, total, per-night, taxes and **Select & verify**). Selecting calls `POST /plans/{id}/hotel` and adds to `hotels` without dropping existing selected stays. Fresh app URL load/refresh still starts with cleared offers (zero state); the row returned by refinement must not be hidden by that reset.
+- `PlanChat`/`PlanView` show the assistant summary naming hotels found for an additional place (names, place, price/count) and pointing to the Hotels section; anchor/link scrolls to `#hotels`.
+- `PlanView` resolves `day.hotelId` against selected hotels and searched offers (both IDs) to show the offer name; show "Not selected yet" when the referenced offer is not selected.
+
+**See:** on a plan for Siliguri, chat "plan day 2 and day 3 in Digha, help me choose a hotel" finds Digha offers; the chat reply names them; the Hotels section shows the Digha offers with **Select & verify**; selecting one adds it to the selected stays; a day referencing it shows its name, not "the assigned hotel".
+
+**Verify:** Playwright at 375/1440: chat request for Digha shows the second-place offers; no "the assigned hotel" placeholder for a resolved offer; selecting the offer calls the verify endpoint and updates `hotels`; refresh returns to zero state with no offers. Frontend unit/typecheck/build pass.
+
+### Step 35 — manual per-day hotel picker and route recompute
+
+**Build:** in each day row, show the current hotel (name or "Not selected yet"/"No hotel assigned") and a picker over selected stays + searched offers (+ clear). Changing calls `POST /api/v1/plans/{id}/day-hotel`, replaces the displayed plan row with the returned row (preserving selected state and scroll), and shows the recomputed route/unavailable state. The picker is disabled while saving and has a labelled error if the call fails. 44 px targets at 375 px.
+
+**See:** on a plan with two selected hotels, change day 3's hotel in the day picker; the day label changes, the row persists after selecting the refined plan again from Earlier plans, and the route uses the newly assigned hotel; clear the day and it shows "No hotel assigned".
+
+**Verify:** Playwright day-picker flow with real-shaped offer IDs; backend test that day-hotel recomputes route with mapped hotel coordinates; `npm test`, `npm run typecheck`, `npm run build` pass; 375 px no horizontal overflow.
+
+### Step 36 — multi-hotel audits
+
+**Build/audit:**
+- Playwright end-to-end: existing Siliguri plan -> chat asks for Digha hotels -> offers shown and selectable in Hotels -> select second hotel -> day picker switches a day to it -> chat further refinement ("make day 3 relaxed") keeps both selected hotels, both offers sets and day assignment -> previous plan version remains in Earlier plans.
+- Record row evidence: `hotel_offers` contains both places, `hotels` contains both selected snapshots, days carry resolvable `hotelId`s, chat transcript has user + assistant summary naming hotels, routes anchor at assigned hotels.
+- Re-run backend `pytest`, frontend tests/typecheck/build; screenshots at 1440 and 375 px.
+
+**See:** the phone flow demonstrates two hotels selected for one trip discovered through chat, with per-day assignment and routes, and a refresh returning to the zero state.
+
 ## Decisions most expensive to reverse, and where they happen
 
 | Decision | Step | Why it is there, and what it would cost to undo later |
@@ -389,7 +475,7 @@ This document answers one question: **in what order, and what is demonstrable at
 | **The plan JSON contract** | 3 / 15 | The renderer, the schema, the prompt, the label check and the spreadsheet all hang off it. Step 15 changes it once: hotel removed, cost relabelled. |
 | **Weather is nullable, and the gap is a state** | 3 (fixture) / 5 (live) | Baked into the schema (`weather: null`), the prompt and the label check. Discovering it needed to be an error instead would touch all three. |
 | **One model call, one structured response** | 4 | Per-day calls or streaming would change the route, the UI and the prompt. Retired by a 31-day real run in Step 4. |
-| **One hotel per trip, chosen by the traveller, snapshot stored** | 14 | The plan's hotel reference, the saved row, the export and the verified-price state all depend on it. Per-day hotels later would be a different booking model. |
+| **One hotel per trip, chosen by the traveller, snapshot stored** | 14 | The plan's hotel reference, the saved row, the export and the verified-price state all depend on it. Superseded 19 Dec: multiple hotels / split stays (per-day `hotelId`, `hotels` list) are added; chat-discovered offers, selection and manual day changes are Phase J (Steps 33–36); per-hotel booking remains open. |
 | **Hotel money is Nuitee money, never generated or converted** | 13 | If it were relaxed, every honesty metric (C9) would need re-testing. Keeping it means the model never touches hotel fields. |
 | **Photos are supplier URLs, never rehosted** | 17 | The gallery, the PDF photo and the terms story all depend on it. Rehosting later adds storage, licensing and takedown work. |
 | **One shared formatter, two documents** | 18 / 19 | Excel and PDF must agree on every label and day. Duplicating layout logic would let the two files drift and break metric 19. |

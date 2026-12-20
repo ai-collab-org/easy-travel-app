@@ -430,14 +430,23 @@ async def route_plan(
     destination_name: str,
     destination_country: str | None,
     hotel: HotelOffer,
+    hotel_by_day_id: dict[str, HotelOffer] | None = None,
 ) -> Plan:
-    hotel_point = (
-        RoutePoint(name=hotel.name, kind="hotel", lat=hotel.lat, lon=hotel.lon)
-        if hotel.lat is not None and hotel.lon is not None
-        else None
-    )
     for index, day in enumerate(plan.days):
         day.commute_type = "car"
+
+        # A day may belong to a specific selected hotel (split stays).
+        day_hotel = hotel
+        day_hotel_id = day.hotel_id if not isinstance(day, dict) else (
+            day.get("hotelId") or day.get("hotel_id")
+        )
+        if day_hotel_id is not None and hotel_by_day_id is not None:
+            day_hotel = hotel_by_day_id.get(day_hotel_id, hotel)
+        day_hotel_point = (
+            RoutePoint(name=day_hotel.name, kind="hotel", lat=day_hotel.lat, lon=day_hotel.lon)
+            if day_hotel is not None and day_hotel.lat is not None and day_hotel.lon is not None
+            else None
+        )
 
         async def resolve_stop(stop: ItineraryStop) -> RoutePoint | None:
             context = ", ".join(
@@ -467,7 +476,7 @@ async def route_plan(
             if point is None
         ]
         day.unmatched_stops = unmatched
-        if hotel_point is None:
+        if day_hotel_point is None:
             day.route_status = "unavailable"
             day.route_message = "The selected hotel has no provider location coordinates."
             day.route_points = matched
@@ -475,7 +484,7 @@ async def route_plan(
         if index > 0 and not matched:
             day.route_status = "no_stops"
             day.route_message = "No itinerary stops could be located for this day."
-            day.route_points = [hotel_point]
+            day.route_points = [day_hotel_point]
             continue
 
         is_first_day = index == 0
@@ -487,15 +496,15 @@ async def route_plan(
                 lat=origin.lat,
                 lon=origin.lon,
             )
-            points = [start_point, *matched, hotel_point]
+            points = [start_point, *matched, day_hotel_point]
         else:
-            points = [hotel_point, *matched]
+            points = [day_hotel_point, *matched]
         
         # On the last day, the trip should end back at the origin instead of the hotel
         if is_last_day:
-            # Replace hotel_point at the end with origin if it was a roundtrip, 
+            # Replace day_hotel_point at the end with origin if it was a roundtrip, 
             # or just append origin if it was a one-way day.
-            # But currently, points = [hotel_point, *matched] for non-first days.
+            # But currently, points = [day_hotel_point, *matched] for non-first days.
             # We want: Hotel -> Stops -> Origin
             end_point = RoutePoint(
                 name=origin.name,
@@ -503,7 +512,7 @@ async def route_plan(
                 lat=origin.lat,
                 lon=origin.lon,
             )
-            points = [hotel_point, *matched, end_point]
+            points = [day_hotel_point, *matched, end_point]
             roundtrip = False
         else:
             roundtrip = not is_first_day
