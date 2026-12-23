@@ -127,144 +127,6 @@ async def _photon_locations(
     *,
     near: tuple[float, float] | None,
 ) -> list[RouteLocation]:
-    params: dict[str, str | int | float] = {"q": query, "limit": 20}
-    if near:
-        params.update({"lat": near[0], "lon": near[1]})
-    try:
-        async with httpx.AsyncClient(timeout=8) as client:
-            response = await client.get(
-                f"{settings.photon_base_url}/api/",
-                params=params,
-                headers={"User-Agent": "Travio travel planner"},
-            )
-    except httpx.TimeoutException as exc:
-        raise RouteProviderError("Location search timed out.") from exc
-    except httpx.RequestError as exc:
-        raise RouteProviderError("Location search is unavailable.") from exc
-
-    if response.status_code >= 400:
-        raise RouteProviderError("Location search is unavailable.")
-    try:
-        features = response.json().get("features") or []
-    except (ValueError, AttributeError) as exc:
-        raise RouteProviderError("Location search returned an invalid response.") from exc
-
-    locations: list[RouteLocation] = []
-    for feature in features:
-        if isinstance(feature, dict):
-            location = _route_location(feature)
-            if location:
-                locations.append(location)
-    return locations
-
-
-_nominatim_lock = asyncio.Lock()
-_nominatim_last = 0.0
-NOMINATIM_MIN_INTERVAL_SECONDS = 1.0
-
-
-def _nominatim_location(item: dict) -> RouteLocation | None:
-    if not isinstance(item, dict):
-        return None
-    name = item.get("name") or str(item.get("display_name") or "").split(",")[0]
-    name = str(name).strip()[:160]
-    try:
-        lat = float(item.get("lat"))
-        lon = float(item.get("lon"))
-    except (TypeError, ValueError):
-        return None
-    if (
-        not name
-        or not math.isfinite(lat)
-        or not math.isfinite(lon)
-        or not -90 <= lat <= 90
-        or not -180 <= lon <= 180
-    ):
-        return None
-    address = item.get("address") if isinstance(item.get("address"), dict) else {}
-    parts: list[str] = []
-    road = " ".join(
-        str(part).strip()
-        for part in (address.get("house_number"), address.get("road"))
-        if part and str(part).strip()
-    )
-    if road:
-        parts.append(road)
-    for key in ("city", "town", "village", "state", "country"):
-        value = str(address.get(key) or "").strip()
-        if value and value not in parts:
-            parts.append(value)
-    category = str(item.get("category") or "").strip().lower()
-    type_ = str(item.get("type") or "").strip().lower()
-    return RouteLocation(
-        name=name,
-        address=", ".join(parts),
-        lat=lat,
-        lon=lon,
-        isAirport=category == "aeroway" and type_ in AIRPORT_VALUES,
-        osmKey=category or None,
-        osmValue=type_ or None,
-    )
-
-
-async def _nominatim_locations(
-    query: str,
-    *,
-    near: tuple[float, float] | None,
-) -> list[RouteLocation]:
-    global _nominatim_last
-    params: dict[str, str | int | float] = {
-        "format": "jsonv2",
-        "q": query,
-        "limit": 20,
-        "addressdetails": 1,
-    }
-    if near:
-        params.update(
-            {
-                "viewbox": f"{near[1] - 2},{near[0] + 2},{near[1] + 2},{near[0] - 2}",
-                "bounded": 0,
-            }
-        )
-    async with _nominatim_lock:
-        now = asyncio.get_running_loop().time()
-        wait = NOMINATIM_MIN_INTERVAL_SECONDS - (now - _nominatim_last)
-        if wait > 0:
-            await asyncio.sleep(wait)
-        try:
-            async with httpx.AsyncClient(timeout=8) as client:
-                response = await client.get(
-                    f"{settings.nominatim_base_url}/search",
-                    params=params,
-                    headers={"User-Agent": "Travio travel planner"},
-                )
-        except httpx.TimeoutException as exc:
-            raise RouteProviderError("Location search timed out.") from exc
-        except httpx.RequestError as exc:
-            raise RouteProviderError("Location search is unavailable.") from exc
-        finally:
-            _nominatim_last = asyncio.get_running_loop().time()
-
-    if response.status_code >= 400:
-        raise RouteProviderError("Location search is unavailable.")
-    try:
-        data = response.json()
-    except ValueError as exc:
-        raise RouteProviderError("Location search returned an invalid response.") from exc
-    items = data if isinstance(data, list) else []
-    return [
-        location
-        for location in (_nominatim_location(item) for item in items)
-        if location is not None
-    ]
-
-
-async def search_locations(
-    query: str,
-    *,
-    airport_only: bool = False,
-    near: tuple[float, float] | None = None,
-) -> list[RouteLocation]:
     cleaned = query.strip()
     if len(cleaned) < 2:
         return []
@@ -273,20 +135,109 @@ async def search_locations(
         airport_only,
         round(near[0], 3) if near else None,
         round(near[1], 3) if near else None,
+        settings.geocoding_provider,
     )
     if cache_key in location_cache:
         return location_cache[cache_key]
 
     try:
-        locations = await _photon_locations(cleaned, near=near)
-    except RouteProviderError as photon_error:
-        try:
-            locations = await _nominatim_locations(cleaned, near=near)
-        except RouteProviderError:
-            raise photon_error
-    results = _filter_locations(locations, airport_only=airport_only, near=near)
-    location_cache[cache_key] = results
-    return results
+        if settings.geocoding_provider == "nominatim":
+            # Nominatim Search
+            params: dict[str, str | int | float] = {
+                "q": cleaned,
+                "format": "json",
+                "addressdetails": 1,
+                "limit": 20,
+                "accept-language": "en",
+            }
+            # Nominatim doesn't have a 'near' parameter like Photon, but we can use 'viewbox' or filter later.
+            # For simplicity and consistency with Photon's 'near' behavior, we filter by distance after fetching.
+            async with httpx.AsyncClient(timeout=10) as client:
+                response = await client.get(
+                    f"{settings.nominatim_base_url}/search",
+                    params=params,
+                    headers={"User-Agent": "Travio travel planner (contact: support@travio.app)"},
+                )
+            
+            if response.status_code >= 400:
+                raise RouteProviderError("Nominatim search is unavailable.")
+            
+            data = response.json()
+            results: list[RouteLocation] = []
+            for item in data:
+                # Map Nominatim format to RouteLocation
+                # Nominatim provides lat/lon as strings.
+                try:
+                    # Check airport status via 'class' or 'type'
+                    # Nominatim classes: 'aerodrome', 'aeroway' etc.
+                    is_airport = any(val in AIRPORT_VALUES for val in item.get("class", "").split(","))
+                    
+                    loc = RouteLocation(
+                        name=item.get("display_name", "").split(",")[0].strip(),
+                        address=item.get("display_name", ""),
+                        lat=float(item["lat"]),
+                        lon=float(item["lon"]),
+                        isAirport=is_airport,
+                        osmKey=None, # Nominatim doesn't return these in basic search
+                        osmValue=None,
+                    )
+                    
+                    if airport_only and not loc.isAirport:
+                        continue
+                    if airport_only and near and _distance_km(near[0], near[1], loc.lat, loc.lon) > MAX_AIRPORT_DISTANCE_KM:
+                        continue
+                        
+                    results.append(loc)
+                except (KeyError, ValueError):
+                    continue
+            
+            final_results = results[:8]
+
+        else:
+            # Existing Photon Search
+            params: dict[str, str | int | float] = {"q": cleaned, "limit": 20}
+            if near:
+                params.update({"lat": near[0], "lon": near[1]})
+            async with httpx.AsyncClient(timeout=8) as client:
+                response = await client.get(
+                    f"{settings.photon_base_url}/api/",
+                    params=params,
+                    headers={"User-Agent": "Travio travel planner"},
+                )
+            
+            if response.status_code >= 400:
+                raise RouteProviderError("Photon search is unavailable.")
+            
+            features = response.json().get("features") or []
+            results: list[RouteLocation] = []
+            seen: set[tuple[str, float, float]] = set()
+            for feature in features:
+                if not isinstance(feature, dict):
+                    continue
+                properties = feature.get("properties") or {}
+                if airport_only and not _airport(properties):
+                    continue
+                location = _route_location(feature)
+                if not location:
+                    continue
+                if airport_only and near and _distance_km(near[0], near[1], location.lat, location.lon) > MAX_AIRPORT_DISTANCE_KM:
+                    continue
+                key = (location.name.casefold(), location.lat, location.lon)
+                if key in seen:
+                    continue
+                seen.add(key)
+                results.append(location)
+                if len(results) == 8:
+                    break
+            final_results = results
+
+    except httpx.TimeoutException as exc:
+        raise RouteProviderError("Location search timed out.") from exc
+    except httpx.RequestError as exc:
+        raise RouteProviderError("Location search is unavailable.") from exc
+
+    location_cache[cache_key] = final_results
+    return final_results
 
 
 def _matched_stop(
@@ -566,11 +517,27 @@ async def route_location_suggestions(
             destinations[0],
         )
         near = (destination_location.lat, destination_location.lon)
-    try:
-        locations = await search_locations(
-            query, airport_only=airport_only, near=near
-        )
-    except RouteProviderError as exc:
-        status = 504 if "timed out" in str(exc).lower() else 502
-        raise HTTPException(status, str(exc)) from exc
+    
+    # If query is empty and we are in airport-only mode with a location, 
+    # fetch nearest airports automatically.
+    if not query.strip() and airport_only and near:
+        try:
+            # Use a generic query like "airport" or just search by proximity if Photon supports it.
+            # Since Photon requires a 'q', we use "airport" to get general airport results 
+            # and then filter by the 50-mile (approx 80km) radius.
+            locations = await search_locations(
+                "airport", airport_only=True, near=near
+            )
+        except RouteProviderError as exc:
+            status = 504 if "timed out" in str(exc).lower() else 502
+            raise HTTPException(status, str(exc)) from exc
+    else:
+        try:
+            locations = await search_locations(
+                query, airport_only=airport_only, near=near
+            )
+        except RouteProviderError as exc:
+            status = 504 if "timed out" in str(exc).lower() else 502
+            raise HTTPException(status, str(exc)) from exc
+            
     return [location.model_dump(by_alias=True) for location in locations]

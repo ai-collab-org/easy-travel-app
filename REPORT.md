@@ -757,3 +757,7 @@ The refactor of the `select_hotel` route tail into `apply_hotel_routes` (new `ba
 **Prod URL in approval email:** DONE
   evidence: `backend/.env` now has `APP_BASE_URL=https://travio-app-steel.vercel.app`; verified via `.venv/bin/python -c "…from app.config import settings; print(settings.app_base_url)"` → `https://travio-app-steel.vercel.app`; `public_base_url(FakeReq())` → same. Backend restarted, health 200.
   Note: the deployed backend must also have `APP_BASE_URL` set in its environment (Vercel/Render env vars), otherwise links fall back to the request origin.
+## 20 December 2026 local startup
+
+- Frontend: DONE. `Invoke-WebRequest http://127.0.0.1:3001/` -> HTTP 200. Default browser opened `http://localhost:3001`.
+- Backend: DONE. `Invoke-WebRequest http://127.0.0.1:8000/health` -> HTTP 200 `{"status":"ok"}`.

@@ -491,9 +491,25 @@ export default function PlanForm({
                   setStartLocationError(null);
                   setError(null);
                 }}
-                onFocus={() =>
-                  startLocationOptions.length > 0 && setStartLocationOpen(true)
-                }
+                onFocus={() => {
+                  if (commuteMode === "fly_then_rent" && place) {
+                    setStartLocationQuery("");
+                    setStartLocationOptions([]);
+                    // Trigger a search with an empty query to get nearest airports
+                    void apiSearchRouteLocations("", {
+                      airportOnly: true,
+                      destination: place.name,
+                      near: place.lat && place.lon ? { lat: place.lat, lon: place.lon } : null,
+                    }).then((result) => {
+                      if (result.ok) {
+                        setStartLocationOptions(result.results);
+                        setStartLocationOpen(true);
+                      }
+                    });
+                  } else if (startLocationOptions.length > 0) {
+                    setStartLocationOpen(true);
+                  }
+                }}
                 onKeyDown={(event) => {
                   if (event.key === "Escape") setStartLocationOpen(false);
                 }}
