@@ -267,12 +267,4 @@ async def create_plan(req: CreatePlanRequest) -> dict:
 
 
 async def suggest_places(q: str) -> list[dict]:
-    from .nuitee import search_places as nuitee_places
-
-    try:
-        rows = await nuitee_places(q)
-        if rows:
-            return rows
-    except Exception:
-        pass
-    return await search_places(q)
+    return await search_places(q, city_only=True)

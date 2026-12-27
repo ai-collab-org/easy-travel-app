@@ -4,6 +4,7 @@ import respx
 from pydantic import ValidationError
 
 from app.config import settings
+from app import geo
 from app.models import CreatePlanRequest, Day, HotelOffer, ItineraryStop, Plan, RouteLocation
 from app.services import routing
 
@@ -52,57 +53,66 @@ def _plan(*stops: ItineraryStop) -> Plan:
 
 @pytest.mark.asyncio
 async def test_location_search_filters_non_airports_and_normalizes_results(monkeypatch):
-    monkeypatch.setattr(settings, "photon_base_url", "https://photon.test")
+    monkeypatch.setattr(settings, "geoapify_api_key", "test-key")
     routing.location_cache.clear()
+    geo._place_cache.clear()
     with respx.mock() as mock:
-        request = mock.get("https://photon.test/api/").mock(
+        request = mock.get("https://api.geoapify.com/v2/places").mock(
             return_value=httpx.Response(
                 200,
-                json={
-                    "features": [
-                        {
-                            "properties": {"name": "Paris", "osm_key": "place"},
-                            "geometry": {"coordinates": [2.35, 48.86]},
+                json={"features": [
+                    {
+                        "type": "Feature",
+                        "properties": {
+                            "name": "Paris",
+                            "formatted": "Paris, France",
+                            "categories": ["place"],
                         },
-                        {
-                            "properties": {
-                                "name": "Paris Airport",
-                                "city": "Paris",
-                                "country": "France",
-                                "osm_key": "aeroway",
-                                "osm_value": "aerodrome",
-                            },
-                            "geometry": {"coordinates": [2.55, 49.0]},
+                        "geometry": {"type": "Point", "coordinates": [2.35, 48.86]},
+                    },
+                    {
+                        "type": "Feature",
+                        "properties": {
+                            "name": "Paris Airport",
+                            "formatted": "Paris Airport, Paris, France",
+                            "categories": ["airport", "airport.international"],
                         },
-                        {
-                            "properties": {
-                                "name": "Far Airport",
-                                "osm_key": "aeroway",
-                                "osm_value": "airport",
-                            },
-                            "geometry": {"coordinates": [13.4, 52.5]},
+                        "geometry": {"type": "Point", "coordinates": [2.55, 49.0]},
+                    },
+                    {
+                        "type": "Feature",
+                        "properties": {
+                            "name": "Far Airport",
+                            "formatted": "Far Airport, Berlin, Germany",
+                            "categories": ["airport"],
                         },
-                    ]
-                },
+                        "geometry": {"type": "Point", "coordinates": [13.4, 52.5]},
+                    },
+                ]},
             )
         )
-        results = await routing.search_locations(
-            "Paris", airport_only=True, near=(48.86, 2.35)
+        results = await routing.route_location_suggestions(
+            "Paris",
+            airport_only=True,
+            near=(48.86, 2.35),
         )
 
     assert request.called
+    assert request.calls[0].request.url.params["categories"] == "airport"
+    assert request.calls[0].request.url.params["bias"] == "proximity:2.35,48.86"
+    assert request.calls[0].request.url.params["apiKey"] == "test-key"
     assert len(results) == 1
-    assert results[0].name == "Paris Airport"
-    assert results[0].is_airport is True
-    assert results[0].address == "Paris, France"
+    assert results[0]["name"] == "Paris Airport"
+    assert results[0]["isAirport"] is True
+    assert results[0]["address"] == "Paris Airport, Paris, France"
 
 
 @pytest.mark.asyncio
 async def test_airport_autocomplete_biases_to_the_selected_destination(monkeypatch):
     seen = []
 
-    async def resolve(query, *, airport_only=False, near=None):
-        seen.append((query, airport_only, near))
+    async def resolve(query, *, airport_only=False, near=None, city_only=False):
+        seen.append((query, airport_only, near, city_only))
         if query == "Paris, France":
             return [
                 _location("Airport result", 49.0, 2.5, airport=True),
@@ -120,8 +130,8 @@ async def test_airport_autocomplete_biases_to_the_selected_destination(monkeypat
 
     assert results[0]["isAirport"] is True
     assert seen == [
-        ("Paris, France", False, None),
-        ("Nearby", True, (48.86, 2.35)),
+        ("Paris, France", False, None, True),
+        ("Nearby", True, (48.86, 2.35), False),
     ]
 
 
@@ -290,47 +300,66 @@ async def test_osrm_failure_keeps_route_unavailable_without_synthetic_times(monk
 
 
 @pytest.mark.asyncio
-async def test_location_search_falls_back_to_nominatim_when_photon_fails(monkeypatch):
-    monkeypatch.setattr(settings, "photon_base_url", "https://photon.test")
-    monkeypatch.setattr(settings, "nominatim_base_url", "https://nominatim.test")
+async def test_geoapify_location_search_normalizes_address_and_airport(monkeypatch):
+    monkeypatch.setattr(settings, "geoapify_api_key", "test-key")
     routing.location_cache.clear()
+    geo._place_cache.clear()
     with respx.mock() as mock:
-        mock.get("https://photon.test/api/").mock(
-            side_effect=httpx.ConnectError("refused")
-        )
-        mock.get("https://nominatim.test/search").mock(
+        autocomplete = mock.get(
+            "https://api.geoapify.com/v1/geocode/autocomplete"
+        ).mock(
             return_value=httpx.Response(
                 200,
-                json=[
+                json={"results": [
                     {
                         "name": "Kolkata",
-                        "lat": "22.5726",
-                        "lon": "88.3639",
-                        "category": "place",
-                        "type": "city",
-                        "address": {
-                            "city": "Kolkata",
-                            "state": "West Bengal",
-                            "country": "India",
-                        },
+                        "formatted": "Kolkata, West Bengal, India",
+                        "lat": 22.5726,
+                        "lon": 88.3639,
+                        "country": "India",
+                        "state": "West Bengal",
                     },
                     {
                         "name": "Kolkata Airport",
-                        "lat": "22.6547",
-                        "lon": "88.4467",
-                        "category": "aeroway",
-                        "type": "aerodrome",
-                        "address": {
-                            "city": "Kolkata",
-                            "state": "West Bengal",
-                            "country": "India",
+                        "formatted": "Kolkata Airport, West Bengal, India",
+                        "lat": 22.6547,
+                        "lon": 88.4467,
+                        "country": "India",
+                        "state": "West Bengal",
+                        "datasource": {
+                            "raw": {"aeroway": "aerodrome"},
                         },
                     },
-                ],
+                ]},
             )
         )
-        results = await routing.search_locations("Ko")
-        airports = await routing.search_locations("Ko", airport_only=True, near=(22.57, 88.36))
+        airport_request = mock.get("https://api.geoapify.com/v2/places").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "features": [
+                        {
+                            "type": "Feature",
+                            "properties": {
+                                "name": "Kolkata Airport",
+                                "formatted": "Kolkata Airport, West Bengal, India",
+                                "categories": ["airport", "airport.international"],
+                            },
+                            "geometry": {
+                                "type": "Point",
+                                "coordinates": [88.4467, 22.6547],
+                            },
+                        }
+                    ]
+                },
+            )
+        )
+        results = await routing.search_locations("Kolkata")
+        airports = await routing.search_locations(
+            "Kolkata", airport_only=True, near=(22.57, 88.36)
+        )
+    assert autocomplete.called
+    assert airport_request.called
     assert [item.name for item in results] == ["Kolkata", "Kolkata Airport"]
     assert results[0].address == "Kolkata, West Bengal, India"
     assert results[1].is_airport is True

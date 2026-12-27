@@ -17,20 +17,24 @@ Docs: `http://127.0.0.1:8000/docs` (API routes require `X-Internal-Token`).
 
 The frontend calls this service through the Next BFF at `/api/backend/*`.
 Set `PYTHON_API_URL` and `INTERNAL_API_TOKEN` in the root `.env.local`; keep the
-model, Nuitee and Supabase keys here only.
+model, Nuitee, Geoapify and Supabase keys here only.
 
-Route location autocomplete and driving estimates use Photon and OSRM from
-OpenStreetMap. If Photon is unreachable, location search falls back to OSM
-Nominatim (throttled to at most one request per second). The public pilot
-defaults are:
+Destination autocomplete, starting-location search and airport suggestions use
+Geoapify. Set `GEOAPIFY_API_KEY` in `backend/.env`; the key is used only by
+FastAPI and is never sent to the browser. Geoapify results are cached, and
+provider/configuration errors are returned to the form instead of silently
+falling back to another search provider.
+
+Nominatim is used only to reverse-geocode hotel locality labels. Driving
+estimates and stop ordering use OSRM. The backend-only service settings are:
 
 ```env
-PHOTON_BASE_URL=https://photon.komoot.io
+GEOAPIFY_API_KEY=your-server-side-key
 NOMINATIM_BASE_URL=https://nominatim.openstreetmap.org
 OSRM_BASE_URL=https://router.project-osrm.org
 ```
 
-They require no API keys. For a compatible hosted or self-hosted instance, set
-the corresponding base URL in `backend/.env` and restart FastAPI. Public
-services are best-effort and may throttle; route durations are not live traffic
-or flight-time estimates.
+Geoapify requires an API key; Nominatim reverse geocoding and the public OSRM
+pilot endpoint do not. Nominatim and OSRM are best-effort and may throttle.
+Route durations are not live traffic or flight-time estimates. Restart FastAPI
+after changing backend settings.

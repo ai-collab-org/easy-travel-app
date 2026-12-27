@@ -10,7 +10,9 @@ This document answers one question: **what do we build the split version with, a
 
 > **Amendment, 5 Dec 2026 (agentic research loop).** The LLM chooses the research tools; FastAPI executes a fixed registry (`resolve_place`, `get_weather`, `search_hotels`) with validated arguments and a 6-round/8-call/2-hotel-search/180-second cap. Results return to the model until the plan is ready or the cap produces a labelled partial plan. A UI-only trace is shown over SSE; Prebook stays manual. PRD Q40–Q43.
 
-> **Amendment, 13 Dec 2026 (itinerary routes and maps).** Photon provides starting-location/airport autocomplete and venue geocoding from OpenStreetMap data. OSRM's Trip service returns an approximate optimized stop order, road geometry, distance and duration. The traveller selects an origin, or an arrival airport for fly-then-rent; after hotel selection the backend routes each day through the selected hotel and the geocoded itinerary stops. The flight is not routed or timed. Maps open as OpenStreetMap directions links; no tile service is embedded in Travio. Public services are best-effort and have no SLA. Q47.
+> **Amendment, 27 Dec 2026 (Geoapify location autocomplete).** Destination-city autocomplete, starting-location search, nearby-airport search, and venue lookup use Geoapify through FastAPI; the browser never receives its API key. City search is restricted to city results; airport search uses Geoapify Places categories with destination proximity bias. The existing Nominatim use is limited to reverse-geocoding hotel locality labels. OSRM still returns approximate road-stop ordering, geometry, distance and duration. Location suggestions carry Geoapify/OpenStreetMap attribution. Q47 is updated.
+
+> **Amendment, 13 Dec 2026 (itinerary routes and maps).** The traveller selects an origin, or an arrival airport for fly-then-rent; after hotel selection the backend routes each day through the selected hotel and provider-geocoded itinerary stops. The flight is not routed or timed. Maps open as OpenStreetMap directions links; no tile service is embedded in Travio. Public services are best-effort and have no SLA. Q47.
 
 > **Amendment, 19 Dec 2026 (multiple hotels / split stays and chat-discovered offers).** PRD Q20 as amended and Q51–Q56 allow a plan to store several selected hotels (`hotels` list, legacy `hotel` mirrors the first) with a per-day `hotelId` (either `offerId` or `hotelId`) that binds when that hotel is selected. A chat refinement may call `search_hotels(place=...)` for an additional place; the returned offers are merged with existing `hotel_offers`, shown in the **Hotels** section grouped by searched place/day with **Select & verify**, and named in the chat assistant reply. The traveller can change any day's hotel among searched offers/selected stays through a new `POST /api/v1/plans/{id}/day-hotel` endpoint, which persists the assignment and recomputes routes. Refinements preserve selected hotels, prior offers and unchanged day assignments (context includes them). A fresh app load/refresh keeps the zero state; offers from a refinement in the active session must not be hidden by it. Design: §3.16; data model §5; API §4.
 
@@ -66,7 +68,8 @@ flowchart LR
   P -->|service role| S[(Supabase Postgres)]
   P -->|places, rates, photos, prebook| H[Nuitee Connect]
   P -->|forecast + geocode| W[Open-Meteo]
-  P -->|venue geocode| G[Photon / OpenStreetMap]
+  P -->|autocomplete + venue geocode| GA[Geoapify]
+  P -->|hotel locality reverse geocode| G[Nominatim / OpenStreetMap]
   P -->|route optimization + durations| R[OSRM]
   P -->|tool schemas + results| M[LLM provider]
   M -->|tool_calls| P
@@ -84,7 +87,7 @@ flowchart LR
 5. Hotel photos remain **direct supplier URLs in the browser**. Python returns whitelisted URLs, not image bytes, except for the single photo embedded in a PDF.
 6. Agent events are streamed over SSE from FastAPI through the BFF; the final/partial plan is persisted.
 7. Downloaded files are produced by Python and streamed back through the BFF.
-8. Starting places, resolved itinerary stop coordinates, optimized road times and OpenStreetMap directions links are served by FastAPI; Photon and OSRM are called server-side. The frontend builds Google Maps directions links from ordered route points and creates a KML download for manual My Maps import; neither requires a Google API key.
+8. Starting places, resolved itinerary stop coordinates, optimized road times and OpenStreetMap directions links are served by FastAPI; Geoapify and OSRM are called server-side. Nominatim is used only for reverse-geocoding hotel locality labels. The frontend builds Google Maps directions links from ordered route points and creates a KML download for manual My Maps import; neither requires a Google API key.
 
 **Why the BFF rather than direct browser → Python**
 
@@ -191,8 +194,8 @@ flowchart LR
   - a host request timeout above the longest model call (ideally 300 s). If the host caps requests below that, plan generation must move to a background job before cutover.
 - **Environment:**
   - Next server: `PYTHON_API_URL`, `INTERNAL_API_TOKEN`; no model, hotel or Supabase keys.
-  - Python: `SUPABASE_URL`, `SUPABASE_KEY`, `MODEL_API_KEY`, `MODEL_ID`, `MODEL_BASE_URL`, `HOTEL_API_KEY`, `HOTEL_API_BASE_URL`, `INTERNAL_API_TOKEN`, optional `SENTRY_DSN`.
-  - Optional routing overrides: `PHOTON_BASE_URL=https://photon.komoot.io` and `OSRM_BASE_URL=https://router.project-osrm.org`; public pilot defaults need no key.
+  - Python: `SUPABASE_URL`, `SUPABASE_KEY`, `MODEL_API_KEY`, `MODEL_ID`, `MODEL_BASE_URL`, `HOTEL_API_KEY`, `HOTEL_API_BASE_URL`, `GEOAPIFY_API_KEY`, `INTERNAL_API_TOKEN`, optional `SENTRY_DSN`.
+  - Optional service overrides: `NOMINATIM_BASE_URL=https://nominatim.openstreetmap.org` (hotel locality reverse geocoding) and `OSRM_BASE_URL=https://router.project-osrm.org`; Geoapify autocomplete requires its backend-only API key.
 - **Release order:** deploy Python, verify `/health` and one read-only endpoint, then deploy Next. Keep the previous Vercel deployment as rollback.
 - **Rejected:** a monorepo deploy that rebuilds both on every push without separate health checks; one host running Next and Python under a process manager (more moving parts than two managed services).
 
@@ -223,16 +226,17 @@ flowchart LR
 - **Safety:** tool results are untrusted data; truncate and label them. Prompt-injection fixtures are part of the test suite. Rate limits and per-run spend ceilings are mandatory.
 - **Rejected:** letting the LLM call HTTP directly; unbounded autonomy; auto-prebook; putting the trace in the PDF/Excel.
 
-### 3.14 Itinerary routing — Photon + OSRM + OpenStreetMap directions (Q47)
+### 3.14 Itinerary routing — Geoapify + OSRM + OpenStreetMap directions (Q47)
 
-- **Place autocomplete and venue lookup:** Photon (`https://photon.komoot.io/api/`) returns OpenStreetMap-backed features. Query it server-side with a Travio User-Agent and cache results in process. Starting points must be selected from results. In fly-then-rent mode, only OSM `aeroway=aerodrome`/`airport` features are offered, and the traveller must choose an arrival airport. Bias airport and stop lookups toward the selected destination.
-- **Structured stops:** the model returns each day's restaurant and attraction names as typed stop records; it never provides coordinates. FastAPI resolves those names through Photon near the selected destination. A hotel route point is taken only from the selected Nuitee hotel record. Unmatched/ambiguous points are omitted and shown in the UI.
+- **Destination autocomplete:** FastAPI calls Geoapify's Address Autocomplete API (`https://api.geoapify.com/v1/geocode/autocomplete`) with `type=city`, a 350 ms UI debounce, and a minimum of three typed characters. Results are normalized to the existing destination contract with coordinates and an empty supplier `placeId`; the agent resolves a Nuitee-specific place ID before hotel search.
+- **Starting-location autocomplete:** the same Geoapify endpoint serves city/address suggestions. In fly-then-rent mode, FastAPI calls Geoapify Places (`https://api.geoapify.com/v2/places`) with `categories=airport`, destination proximity bias, and an optional typed airport name. The traveller must select an arrival airport. Geoapify results are cached; errors and missing/rejected keys are explicit, not hidden by a fallback.
+- **Structured stops:** the model returns each day's restaurant and attraction names as typed stop records; it never provides coordinates. FastAPI resolves those names through Geoapify near the selected destination. A hotel route point is taken only from the selected Nuitee hotel record. Unmatched/ambiguous points are omitted and shown in the UI.
 - **Road route and order:** OSRM Trip API (`https://router.project-osrm.org/trip/v1/driving/`) receives coordinates in longitude,latitude order. For day one, start and end are fixed to the selected origin/arrival airport and selected hotel; the approximate trip solver orders intermediate stops. Later days start/end at the selected hotel and optimize their stop loop. Per-day output stores provider duration/distance, ordered matched points, route geometry and an OpenStreetMap directions URL. Hotel selection triggers route calculation and persistence; route failure must not undo the hotel selection.
 - **Fly-then-rent:** the first day is a driving route from the selected arrival airport. No flight segment, airline, airborne time or airport buffer is fabricated. All later days are car routes from/to the selected hotel.
-- **External map:** link to OpenStreetMap directions using the returned ordered coordinates; the map provider displays the route and markers. Label the data attribution to OpenStreetMap contributors. Travio does not embed map tiles or proxy them.
-- **Truth and failure:** never use the prior hard-coded 30-minute/15-km fallback. If Photon cannot match the origin/airport or a stop, or OSRM returns no route/times, persist a labelled unavailable route state. Do not silently drop a point; display the omitted count/names. Duration is an OSM road-data estimate, not live traffic or a guaranteed arrival time.
-- **Public-service limits:** Photon may throttle extensive use and does not guarantee availability; OSM public tile servers are not unrestricted free hosting. Route links open OSM in the user's browser, so Travio makes no tile requests. For stronger reliability or higher volume, configure dedicated/self-hosted Photon and OSRM endpoints.
-- **Configuration:** `PHOTON_BASE_URL` defaults to `https://photon.komoot.io`; `OSRM_BASE_URL` defaults to `https://router.project-osrm.org`. Neither needs an API key. Both may point to compatible hosted/self-hosted services. These are backend-only settings; no key is sent to the browser.
+- **External map and attribution:** link to OpenStreetMap directions using the returned ordered coordinates; the map provider displays the route and markers. Credit Geoapify and OpenStreetMap contributors next to location suggestions. Travio does not embed map tiles or proxy them.
+- **Truth and failure:** never use the prior hard-coded 30-minute/15-km fallback. If Geoapify cannot match the origin/airport or a stop, or OSRM returns no route/times, persist a labelled unavailable route state. Do not silently drop a point; display the omitted count/names. Duration is an OSM road-data estimate, not live traffic or a guaranteed arrival time.
+- **Service limits:** Geoapify is quota/rate limited and requires an API key; Nominatim reverse geocoding and public OSRM may throttle and do not guarantee availability. OSM public tile servers are not unrestricted free hosting. Route links open OSM in the user's browser, so Travio makes no tile requests.
+- **Configuration:** `GEOAPIFY_API_KEY` is required for autocomplete and is stored only in the backend environment. `NOMINATIM_BASE_URL` defaults to `https://nominatim.openstreetmap.org` for hotel locality reverse geocoding; `OSRM_BASE_URL` defaults to `https://router.project-osrm.org`. These base URLs can point to compatible services.
 
 ### 3.15 Google Maps directions and My Maps KML export (Q48)
 
@@ -261,8 +265,8 @@ All endpoints are under `/api/v1` and return JSON, except the two export endpoin
 | Method | Path | Purpose | Key rules |
 |---|---|---|---|
 | GET | `/health` | Liveness | 200, no DB/upstream call |
-| GET | `/places?q=` | Nuitee type-ahead | Query length ≥ 2; max 8; fallback to Open-Meteo geocoding with empty `placeId` |
-| GET | `/route-locations?q=&airportOnly=&destination=&nearLat=&nearLon=` | Starting place / arrival airport autocomplete | Photon results; airport mode filters OSM aerodrome features within 250 km of destination; selected result required |
+| GET | `/places?q=` | Geoapify destination-city autocomplete | Query length ≥ 3; max 8; city-only; empty supplier `placeId`; Nuitee resolves its own place ID before hotel search |
+| GET | `/route-locations?q=&airportOnly=&destination=&nearLat=&nearLon=` | Geoapify starting place / arrival airport autocomplete | General location suggestions; airport mode uses Geoapify airport category and destination proximity; selected result required |
 | POST | `/plans/stream` | Start an agent run | SSE events; bounded tool loop; final or partial plan |
 | POST | `/plans` | Non-streaming fallback | Same agent path; returns the saved plan |
 | GET | `/plans?limit=20` | Recent plans | Newest first; bounded limit |
@@ -343,7 +347,8 @@ The existing `public.plans` table is reused without a rewrite:
 | Nuitee sandbox | Test data, not bookable; places billed per request on live | Existing sandbox note stays |
 | Model provider | Free quotas are per minute/day and can be exhausted | One retry only; surface the provider error as a 502/429 with a plain message |
 | Nuitee rates | Sandbox returns test inventory | No live key yet |
-| Photon | Public search is best-effort and may throttle | Use a dedicated/self-hosted endpoint when needed |
+| Geoapify | API key, daily credits and request-rate limits | Cache results, debounce input, surface quota errors, and keep the key backend-only |
+| Nominatim | Reverse-geocoding is best-effort and may throttle | Use a dedicated/self-hosted endpoint when needed |
 | OSRM demo | Public routing is best-effort, no SLA | Use a dedicated/self-hosted endpoint when route reliability/volume requires it |
 | Python image | Container size includes ReportLab/OpenPyXL | Keep the image slim (`python:3.12-slim`) |
 
