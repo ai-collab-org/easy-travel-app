@@ -73,7 +73,7 @@ async def api_health():
 @app.get("/api/v1/places")
 async def places(q: str = ""):
     query = q.strip()
-    if len(query) < 2:
+    if len(query) < 3:
         return {"results": []}
     return {"results": await suggest_places(query)}
 

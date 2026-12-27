@@ -7,7 +7,9 @@ This plan keeps the working app live while the split is built beside it. The cur
 
 > **Amendment, 5 Dec 2026 — Phase H, agentic research loop.** The member asked for the LLM to decide the research tool calls. FastAPI will execute a fixed tool registry (`resolve_place`, `get_weather`, `search_hotels`) under strict argument validation, a 6-round/8-call/2-hotel-search/180-second cap, and a partial-plan fallback. The UI gets an SSE activity timeline, cancel/retry, hotel results from the agent, a validated AI recommendation, and a UI-only trace. Prebook stays manual. Decisions: PRD Q40–Q43. Phase H is **NOT STARTED**; verify the model with the Step 11 harness before any UI work.
 
-> **Amendment, 13 Dec 2026 — Phase I, itinerary routes and maps.** After the hotel-selection lifecycle is in place, add selected-origin autocomplete (airport-only when flying then renting), structured model stop names, Photon geocoding, OSRM road-trip optimization, and OSM directions links. No invented route times or flight segments; provider failures and unmatched stops are explicit. Decisions: PRD Q47. Step 17 is implemented locally; its complete live route flow remains unverified.
+> **Amendment, 13 Dec 2026 — Phase I, itinerary routes and maps.** After the hotel-selection lifecycle is in place, add selected-origin autocomplete (airport-only when flying then renting), structured model stop names, Nominatim geocoding, OSRM road-trip optimization, and OSM directions links. No invented route times or flight segments; provider failures and unmatched stops are explicit. Decisions: PRD Q47. Step 17 is implemented locally; its complete live route flow remains unverified.
+
+> **Amendment, 27 Dec 2026 — Geoapify location search.** The member selected Geoapify for destination and starting-location autocomplete, including nearby airports. Update Step 17 to use a server-side Geoapify adapter for city autocomplete, general starting locations, airports, and venue lookup; keep the Geoapify key out of the browser and keep Nominatim only for hotel locality reverse-geocoding. Update the PRD and tech stack in the same change. The live provider flow is verified in a local browser session; production deployment remains unverified.
 
 > **Amendment, 13 Dec 2026 — Phase I Step 18, Google Maps and My Maps.** Keep OSM routes and add mobile-safe, ordered Google Maps directions links plus a KML export for manual My Maps import. No Google account integration or Maps API key. Decisions: PRD Q48.
 
@@ -29,7 +31,7 @@ This plan keeps the working app live while the split is built beside it. The cur
 2. **BFF vs direct.** Use the Next BFF. The browser never gets the Python URL, the model key, the Nuitee key or the Supabase service key.
 3. **Service token.** Generate a random `INTERNAL_API_TOKEN`; Next sends it to Python. This is service-to-service auth, not user login.
 4. **Credentials.**
-   - Python: `SUPABASE_URL`, `SUPABASE_KEY`, `MODEL_API_KEY`, `MODEL_ID`, `MODEL_BASE_URL`, `HOTEL_API_KEY`, `HOTEL_API_BASE_URL`, `INTERNAL_API_TOKEN`; optional route-service base URLs default to public Photon/OSRM endpoints and need no keys.
+   - Python: `SUPABASE_URL`, `SUPABASE_KEY`, `MODEL_API_KEY`, `MODEL_ID`, `MODEL_BASE_URL`, `HOTEL_API_KEY`, `HOTEL_API_BASE_URL`, `GEOAPIFY_API_KEY`, `INTERNAL_API_TOKEN`; optional Nominatim reverse-geocoding and OSRM base URLs default to public endpoints.
    - Next: `PYTHON_API_URL`, `INTERNAL_API_TOKEN`.
    - The current `.env.local` values are the source for the model and Nuitee keys; never commit them.
 5. **Work on a branch** (`feat/python-backend`). Do not merge until Step 9 passes. The current `main` deployment remains live.
@@ -266,11 +268,11 @@ This plan keeps the working app live while the split is built beside it. The cur
 
 ### Step 17 — Autocomplete, itinerary stops and optimized routes (~180 min)
 
-**Build:** Add validated `RouteLocation`, typed day stop and route-result contracts. Implement a cached Photon adapter and `GET /api/v1/route-locations`; require a selected result for route origins and filter to OSM airport/aerodrome features when the user selects fly-then-rent. Store selected origin and mode in plan preferences. Ask the itinerary generator for structured attraction/restaurant names, then resolve them near the destination; use only supplier hotel coordinates and provider-resolved points. Replace the fabricated 30-minute/15-km fallback with OSRM Trip requests. Keep day-one start/end fixed to the chosen origin/airport and hotel, later days hotel-to-hotel; persist route status, distance, duration, geometry, ordered points, omissions and OSM directions URL. Hotel-selection success must remain successful if route generation fails. Update the form/result UI, `.env.example`, setup guides, and reports. No flight/traffic/buffer estimates.
+**Build:** Add validated `RouteLocation`, typed day stop and route-result contracts. Implement cached, server-side Geoapify city autocomplete, general starting-location autocomplete, airport Places search and venue geocoding, and `GET /api/v1/route-locations`; require a selected result for route origins and filter airports by Geoapify category with proximity bias when the user selects fly-then-rent. Keep `GEOAPIFY_API_KEY` in the backend only. Store selected origin and mode in plan preferences. Ask the itinerary generator for structured attraction/restaurant names, then resolve them near the destination; use only supplier hotel coordinates and provider-resolved points. Nominatim remains for hotel locality reverse-geocoding only. Replace the fabricated 30-minute/15-km fallback with OSRM Trip requests. Keep day-one start/end fixed to the chosen origin/airport and hotel, later days hotel-to-hotel; persist route status, distance, duration, geometry, ordered points, omissions and OSM directions URL. Hotel-selection success must remain successful if route generation fails. Update the form/result UI, `.env.example`, setup guides, attribution and reports. No flight/traffic/buffer estimates.
 
 **See:** starting-place autocomplete requires an explicit selection; fly-then-rent offers airport-only suggestions; selecting a hotel reveals per-day OSM route estimates and links with ordered matched itinerary points and any omitted-stop notice.
 
-**Verify:** focused backend tests for Photon normalization/airport filtering, OSRM trip ordering and request shape, missing provider data, hotel selection surviving route failure and no synthetic fallback; frontend tests for selection-required validation, mode-specific airport suggestions and route display/unavailable states. Run backend/frontend suites, typecheck and production build. Check map links open and correctly encode ordered coordinates. Verify 375 px/1440 px rendering; check public-provider usage/configuration and confirm no API key is exposed to the browser. Record route duration as an estimate and never as live traffic.
+**Verify:** focused backend tests for Geoapify city normalization, airport category/proximity filtering, missing/invalid API-key errors, OSRM trip ordering and request shape, missing provider data, hotel selection surviving route failure and no synthetic fallback; frontend tests for selection-required validation, mode-specific airport suggestions and route display/unavailable states. Run backend/frontend suites, typecheck and production build. Check map links open and correctly encode ordered coordinates. Verify 375 px/1440 px rendering; check provider attribution and confirm no API key is exposed to the browser. Record route duration as an estimate and never as live traffic.
 
 **Retires:** free-text/unvalidated route origins, the fabricated route fallback and itinerary results that provide no usable map route.
 
@@ -286,14 +288,14 @@ This plan keeps the working app live while the split is built beside it. The cur
 
 **Phase I exit criteria — tick each:**
 - [ ] An origin must be selected from autocomplete; fly-then-rent requires a selected airport.
-- [ ] Day stops are structured names, resolved through Photon; model coordinates are rejected/ignored.
+- [ ] Day stops are structured names, resolved through Geoapify; model coordinates are rejected/ignored.
 - [ ] Routes use OSRM provider output only; no fabricated durations or flight times.
 - [ ] Day-one origin/hotel and later hotel loops are explicit; unmatched stops and provider failures are visible.
 - [ ] Selecting a hotel persists its selection even if route calculation fails.
 - [ ] Result links expose ordered route points, a distance/duration estimate and an OpenStreetMap directions link.
 - [ ] Google Maps links preserve every ready route point in sequential mobile-safe legs; KML contains route-ready points/geometry by day for manual My Maps import.
 - [ ] Backend and frontend tests, typecheck, build and 375/1440 px checks pass.
-- [ ] Setup docs describe default endpoints and backend-only overrides; no secret is required for public pilot endpoints.
+- [ ] Setup docs describe Geoapify key setup, provider attribution, reverse-geocoding and route endpoints; no key reaches the browser.
 
 ---
 

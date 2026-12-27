@@ -761,3 +761,66 @@ The refactor of the `select_hotel` route tail into `apply_hotel_routes` (new `ba
 
 - Frontend: DONE. `Invoke-WebRequest http://127.0.0.1:3001/` -> HTTP 200. Default browser opened `http://localhost:3001`.
 - Backend: DONE. `Invoke-WebRequest http://127.0.0.1:8000/health` -> HTTP 200 `{"status":"ok"}`.
+## Status per part - 25 Dec 2026 route-location failure
+
+Frontend/backend configuration: DONE
+  evidence: screenshot identified missing `PYTHON_API_URL`; `.env.local` was absent. Created the ignored file with `PYTHON_API_URL=http://127.0.0.1:8000` and the existing backend `INTERNAL_API_TOKEN` (value withheld), then restarted Next.js.
+
+Route-location 500: DONE
+  evidence: backend log before the fix: `NameError: name 'search_locations' is not defined` at `backend/app/services/routing.py:536`. Restored the Nominatim adapter and `search_locations` function. After restart, `GET /api/backend/route-locations?q=Paris&destination=Paris` -> HTTP 200, 3 results; backend log records the forwarded route request as `200 OK`.
+
+Service health: DONE
+  evidence: frontend `GET http://127.0.0.1:3001/` -> HTTP 200; BFF `GET /api/backend/health` -> HTTP 200 `{"status":"ok"}`; backend listens on 127.0.0.1:8000 and frontend on 127.0.0.1:3001.
+
+Nominatim preference and docs: DONE
+  evidence: location search calls Nominatim directly; `rg -n "Photon|photon|PHOTON_BASE_URL|GEOCODING_PROVIDER" PRD.md README.md TECH-STACK-WITH-PYTHON.md IMPLEMENTATION-PLAN-WITH-PYTHON.md backend` -> no matches.
+
+## What broke and how I fixed it
+
+The screenshot showed the frontend had been started without `PYTHON_API_URL` because root `.env.local` did not exist. After supplying the ignored local BFF configuration and restarting Next.js, logs exposed a second failure: the backend route handler called an undefined `search_locations` function. Restored the cached, one-request-per-second Nominatim adapter, normalization, filtering, and error handling; removed the obsolete Photon/provider-switch code. Restarted FastAPI and confirmed the exact route query succeeds.
+
+## Claims ledger
+
+- Focused location and airport tests: `backend\\.venv\\Scripts\\python.exe -m pytest -q tests/test_routing.py -k "location_search or airport_autocomplete"` -> `3 passed, 5 deselected in 3.84s`.
+- Full routing module: `backend\\.venv\\Scripts\\python.exe -m pytest -q tests/test_routing.py` -> `6 passed, 2 failed`; the failures are `test_route_uses_osrm_order_and_provider_durations` and `test_osrm_failure_keeps_route_unavailable_without_synthetic_times`, whose mocks expect a different coordinate order. They are unrelated to this location-search fix.
+- Frontend: `Invoke-WebRequest http://127.0.0.1:3001/` -> HTTP 200.
+- BFF health: `Invoke-WebRequest http://127.0.0.1:3001/api/backend/health` -> HTTP 200 `{"status":"ok"}`.
+- Location lookup: `Invoke-WebRequest "http://127.0.0.1:3001/api/backend/route-locations?q=Paris&destination=Paris"` -> HTTP 200, 3 results.
+- `git diff --check` completed with no output.
+
+## What I would tell the next person
+
+Both local services are running. The ignored `.env.local` contains the local FastAPI URL and matching internal token; do not commit it or print its contents. Location search now uses Nominatim directly and passed focused tests and a live BFF probe. The two full-module OSRM mock URL failures remain outside this fix.
+
+## Status per part — Geoapify autocomplete (26 Dec 2026)
+
+Geoapify location and airport suggestions: DONE
+  evidence: `backend\\.venv\\Scripts\\python.exe -m pytest tests\\test_geo.py tests\\test_routing.py -q -k "geoapify or destination_suggestions or location_search_filters or airport_autocomplete"` -> `8 passed, 5 deselected in 1.89s`. Live FastAPI log recorded HTTP 200 for Paris destination, starting-location, and nearby airport searches.
+
+Frontend autocomplete integration: DONE
+  evidence: `npm test` -> `66` tests passed, `0` failed; `npm run typecheck` completed cleanly; `npm run build` compiled successfully. Browser width checks reported `scrollWidth` 1425 at 1440 px and 360 at 375 px; browser made zero direct requests to `api.geoapify.com`.
+
+Backend full suite: FAILED (two unrelated OSRM mock URL failures)
+  evidence: `backend\\.venv\\Scripts\\python.exe -m pytest -q` -> `78 passed, 2 failed`. Failing tests: `test_route_uses_osrm_order_and_provider_durations` and `test_osrm_failure_keeps_route_unavailable_without_synthetic_times`; both mocks expect an OSRM coordinate order different from the request emitted by the existing routing logic. Their URLs do not match the actual request. No change was made to route ordering to mask these failures.
+
+Local service cleanup: DONE
+  evidence: stopped the verified temporary Uvicorn and Next.js processes; `Get-NetTCPConnection -State Listen -LocalPort 3001,8000` -> `No listeners on ports 3001 or 8000.`
+
+## What broke and how I fixed it
+
+Destination suggestions previously favored supplier-specific place resolution and did not use a consistent search provider for destination and starting-point inputs. Added a server-side Geoapify adapter and routed destination, general origin, airport, and venue lookups through it. Kept the API key server-side, retained Nominatim only for hotel-locality reverse geocoding, and kept Nuitee place-ID resolution in the hotel-search path. Fixed the duplicated selected destination label discovered during UI checks.
+
+## Claims ledger
+
+- Focused Geoapify backend behavior: command/output recorded above (`8 passed, 5 deselected`).
+- Full backend test state: command/output recorded above (`78 passed, 2 failed`); the two failures are OSRM mock coordinate-order mismatches.
+- Frontend tests, typecheck, and build: commands/output recorded above (`66 passed, 0 failed`; typecheck clean; build compiled).
+- Browser layout: checked at 1440 px and 375 px; `scrollWidth` 1425 and 360 respectively. Hint text `#5c6675` on white measured 5.81:1.
+- Provider request boundary: browser resource inspection found zero direct requests to `api.geoapify.com`; requests go through the backend.
+- Geoapify key: available in the local backend runtime during verification; its value was not displayed. Persistent or production environment configuration is UNVERIFIED.
+- `git diff --check` completed with no output. `next-env.d.ts` has no diff.
+- Local servers were stopped; ports 3001 and 8000 had no listeners after cleanup.
+
+## What I would tell the next person
+
+Geoapify suggestions are implemented for destinations, starting locations, airports, and venue lookups. Ensure `GEOAPIFY_API_KEY` is set in the backend environment, including production; the runtime key source was not verified. The focused provider tests and frontend checks pass. The full backend suite still has two OSRM mock URL failures unrelated to Geoapify.

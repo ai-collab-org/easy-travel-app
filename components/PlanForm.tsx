@@ -2,9 +2,11 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  apiSearchPlaces,
   apiSearchRouteLocations,
   streamAgentRun,
   type AgentEvent,
+  type PlaceSuggestion,
 } from "@/lib/api";
 import type { PlanRow } from "@/lib/screen";
 import { horizonEnd } from "@/lib/dates";
@@ -21,18 +23,6 @@ import {
   type Purpose,
 } from "@/lib/options";
 
-type Place = {
-  placeId: string;
-  name: string;
-  address: string;
-  country: string | null;
-  admin1: string | null;
-  lat: number | null;
-  lon: number | null;
-  timezone: string | null;
-  source: "nuitee" | "geocode";
-};
-
 function localToday(): string {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
@@ -40,8 +30,23 @@ function localToday(): string {
   ).padStart(2, "0")}`;
 }
 
-function placeLabel(p: Place): string {
-  return [p.name, p.address].filter(Boolean).join(", ");
+function locationLabel(name: string, address: string): string {
+  const cleanName = name.trim();
+  const cleanAddress = address.trim();
+  const normalizedName = cleanName.toLowerCase();
+  const normalizedAddress = cleanAddress.toLowerCase();
+  if (
+    cleanName &&
+    (normalizedAddress === normalizedName ||
+      normalizedAddress.startsWith(`${normalizedName},`))
+  ) {
+    return cleanAddress;
+  }
+  return [cleanName, cleanAddress].filter(Boolean).join(", ");
+}
+
+function placeLabel(place: PlaceSuggestion): string {
+  return locationLabel(place.name, place.address);
 }
 
 const TOOL_LABELS: Record<string, string> = {
@@ -89,9 +94,11 @@ export default function PlanForm({
   onPlanReady?: (row: PlanRow) => void;
 }) {
   const [query, setQuery] = useState("");
-  const [options, setOptions] = useState<Place[]>([]);
+  const [options, setOptions] = useState<PlaceSuggestion[]>([]);
   const [open, setOpen] = useState(false);
-  const [place, setPlace] = useState<Place | null>(null);
+  const [place, setPlace] = useState<PlaceSuggestion | null>(null);
+  const [placeLoading, setPlaceLoading] = useState(false);
+  const [placeSearchError, setPlaceSearchError] = useState<string | null>(null);
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
   const [startLocationQuery, setStartLocationQuery] = useState("");
@@ -131,31 +138,52 @@ export default function PlanForm({
 
   useEffect(() => {
     const q = query.trim();
-    if (place || q.length < 2) {
+    if (place || q.length < 3) {
       setOptions([]);
+      setOpen(false);
+      setPlaceLoading(false);
       return;
     }
-    const timer = setTimeout(async () => {
+    let controller: AbortController | null = null;
+    const timer = setTimeout(() => {
       abort.current?.abort();
-      const controller = new AbortController();
+      controller = new AbortController();
       abort.current = controller;
-      try {
-        const res = await fetch(`/api/backend/places?q=${encodeURIComponent(q)}`, {
-          signal: controller.signal,
+      setPlaceLoading(true);
+      setPlaceSearchError(null);
+      void apiSearchPlaces(q, controller.signal)
+        .then((result) => {
+          if (controller?.signal.aborted) return;
+          if (!result.ok) {
+            setOptions([]);
+            setOpen(false);
+            setPlaceSearchError(result.message);
+            return;
+          }
+          setOptions(result.results);
+          setOpen(true);
+        })
+        .catch((error: unknown) => {
+          if (controller?.signal.aborted) return;
+          setPlaceSearchError(
+            error instanceof Error
+              ? error.message
+              : "Destination search is unavailable.",
+          );
+        })
+        .finally(() => {
+          if (!controller?.signal.aborted) setPlaceLoading(false);
         });
-        const json = (await res.json()) as { results?: Place[] };
-        setOptions(json.results ?? []);
-        setOpen(true);
-      } catch {
-        /* aborted or offline */
-      }
-    }, 250);
-    return () => clearTimeout(timer);
+    }, 350);
+    return () => {
+      clearTimeout(timer);
+      controller?.abort();
+    };
   }, [query, place]);
 
   useEffect(() => {
     const q = startLocationQuery.trim();
-    if (startLocation || q.length < 2) {
+    if (startLocation || q.length < 3) {
       setStartLocationOptions([]);
       setStartLocationOpen(false);
       setStartLocationLoading(false);
@@ -203,7 +231,7 @@ export default function PlanForm({
         .finally(() => {
           if (!controller?.signal.aborted) setStartLocationLoading(false);
         });
-    }, 250);
+    }, 350);
     return () => {
       clearTimeout(timer);
       controller?.abort();
@@ -390,6 +418,7 @@ export default function PlanForm({
                 onChange={(e) => {
                   setQuery(e.target.value);
                   setPlace(null);
+                  setPlaceSearchError(null);
                   setError(null);
                 }}
                 onFocus={() => options.length > 0 && setOpen(true)}
@@ -409,6 +438,8 @@ export default function PlanForm({
                         onClick={() => {
                           setPlace(option);
                           setQuery(placeLabel(option));
+                          setPlaceSearchError(null);
+                          locationAbort.current?.abort();
                           setStartLocation(null);
                           setStartLocationQuery("");
                           setOpen(false);
@@ -425,8 +456,27 @@ export default function PlanForm({
                 </ul>
               ) : null}
             </div>
+            <p className="hint" aria-live="polite">
+              {placeLoading
+                ? "Searching cities…"
+                : placeSearchError ??
+                  (open && options.length === 0
+                    ? "No cities matched. Try another spelling."
+                    : "Choose a city from the list; hotels and weather use this destination.")}
+            </p>
             <p className="hint">
-              Choose from the list — hotels and weather use this destination.
+              Suggestions by{" "}
+              <a href="https://www.geoapify.com/" target="_blank" rel="noreferrer">
+                Geoapify
+              </a>{" "}
+              · ©{" "}
+              <a
+                href="https://www.openstreetmap.org/copyright"
+                target="_blank"
+                rel="noreferrer"
+              >
+                OpenStreetMap contributors
+              </a>
             </p>
           </div>
 
@@ -485,6 +535,7 @@ export default function PlanForm({
                 aria-controls="route-location-list"
                 role="combobox"
                 onChange={(event) => {
+                  locationAbort.current?.abort();
                   setStartLocationQuery(event.target.value);
                   setStartLocation(null);
                   setStartLocationOptions([]);
@@ -495,17 +546,47 @@ export default function PlanForm({
                   if (commuteMode === "fly_then_rent" && place) {
                     setStartLocationQuery("");
                     setStartLocationOptions([]);
-                    // Trigger a search with an empty query to get nearest airports
-                    void apiSearchRouteLocations("", {
-                      airportOnly: true,
-                      destination: place.name,
-                      near: place.lat && place.lon ? { lat: place.lat, lon: place.lon } : null,
-                    }).then((result) => {
-                      if (result.ok) {
-                        setStartLocationOptions(result.results);
-                        setStartLocationOpen(true);
-                      }
-                    });
+                    const controller = new AbortController();
+                    locationAbort.current?.abort();
+                    locationAbort.current = controller;
+                    setStartLocationLoading(true);
+                    setStartLocationError(null);
+                    void apiSearchRouteLocations(
+                      "",
+                      {
+                        airportOnly: true,
+                        destination: place.name,
+                        near:
+                          place.lat != null && place.lon != null
+                            ? { lat: place.lat, lon: place.lon }
+                            : null,
+                      },
+                      controller.signal,
+                    )
+                      .then((result) => {
+                        if (controller.signal.aborted) return;
+                        if (result.ok) {
+                          setStartLocationOptions(result.results);
+                          setStartLocationOpen(true);
+                        } else {
+                          setStartLocationOptions([]);
+                          setStartLocationOpen(false);
+                          setStartLocationError(result.message);
+                        }
+                      })
+                      .catch((error: unknown) => {
+                        if (controller.signal.aborted) return;
+                        setStartLocationError(
+                          error instanceof Error
+                            ? error.message
+                            : "Starting-location search is unavailable.",
+                        );
+                      })
+                      .finally(() => {
+                        if (!controller.signal.aborted) {
+                          setStartLocationLoading(false);
+                        }
+                      });
                   } else if (startLocationOptions.length > 0) {
                     setStartLocationOpen(true);
                   }
@@ -530,7 +611,7 @@ export default function PlanForm({
                         onClick={() => {
                           setStartLocation(option);
                           setStartLocationQuery(
-                            [option.name, option.address].filter(Boolean).join(", "),
+                            locationLabel(option.name, option.address),
                           );
                           setStartLocationOptions([]);
                           setStartLocationOpen(false);
@@ -559,6 +640,20 @@ export default function PlanForm({
                       ? "Choose an airport near your destination; the first route starts there."
                       : "Choose a suggestion. The first route starts at this selected location.")}
             </p>
+            <p className="hint">
+              Location suggestions by{" "}
+              <a href="https://www.geoapify.com/" target="_blank" rel="noreferrer">
+                Geoapify
+              </a>{" "}
+              · ©{" "}
+              <a
+                href="https://www.openstreetmap.org/copyright"
+                target="_blank"
+                rel="noreferrer"
+              >
+                OpenStreetMap contributors
+              </a>
+            </p>
           </div>
 
           <div className="field field-wide">
@@ -571,6 +666,7 @@ export default function PlanForm({
                   value="car"
                   checked={commuteMode === "car"}
                   onChange={() => {
+                    locationAbort.current?.abort();
                     setCommuteMode("car");
                     setStartLocation(null);
                     setStartLocationQuery("");
@@ -586,10 +682,54 @@ export default function PlanForm({
                   value="fly_then_rent"
                   checked={commuteMode === "fly_then_rent"}
                   onChange={() => {
+                    locationAbort.current?.abort();
                     setCommuteMode("fly_then_rent");
                     setStartLocation(null);
                     setStartLocationQuery("");
                     setStartLocationOptions([]);
+
+                    if (place) {
+                      const controller = new AbortController();
+                      locationAbort.current = controller;
+                      setStartLocationLoading(true);
+                      setStartLocationError(null);
+                      void apiSearchRouteLocations(
+                        "",
+                        {
+                          airportOnly: true,
+                          destination: [place.name, place.country].filter(Boolean).join(", "),
+                          near:
+                            place.lat != null && place.lon != null
+                              ? { lat: place.lat, lon: place.lon }
+                              : null,
+                        },
+                        controller.signal,
+                      )
+                        .then((result) => {
+                          if (controller.signal.aborted) return;
+                          if (result.ok) {
+                            setStartLocationOptions(result.results);
+                            setStartLocationOpen(true);
+                          } else {
+                            setStartLocationOptions([]);
+                            setStartLocationOpen(false);
+                            setStartLocationError(result.message);
+                          }
+                        })
+                        .catch((error: unknown) => {
+                          if (controller.signal.aborted) return;
+                          setStartLocationError(
+                            error instanceof Error
+                              ? error.message
+                              : "Starting-location search is unavailable.",
+                          );
+                        })
+                        .finally(() => {
+                          if (!controller.signal.aborted) {
+                            setStartLocationLoading(false);
+                          }
+                        });
+                    }
                   }}
                 />
                 Fly, then rent a car

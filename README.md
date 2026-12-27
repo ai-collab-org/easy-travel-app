@@ -11,7 +11,8 @@ flowchart LR
   P --> S[(Supabase Postgres)]
   P --> H[Nuitee / LiteAPI]
   P --> W[Open-Meteo]
-  P --> G[Photon / OpenStreetMap]
+  P --> GA[Geoapify autocomplete]
+  P --> G[Nominatim reverse geocoding / OpenStreetMap]
   P --> R[OSRM]
   P --> M[LLM provider]
 ```
@@ -101,26 +102,30 @@ cp .env.example .env
 | `MODEL_BASE_URL` | No | `https://api.deepseek.com/v1` | OpenAI-compatible base URL |
 | `HOTEL_API_KEY` | Yes* | — | LiteAPI/Nuitee key; sandbox keys start with `sand_` |
 | `HOTEL_API_BASE_URL` | No | `https://api.liteapi.travel/v3.0` | Hotel supplier base URL |
-| `PHOTON_BASE_URL` | No | `https://photon.komoot.io` | Server-side OSM location autocomplete and venue geocoding; no key for the public pilot service |
+| `GEOAPIFY_API_KEY` | Yes* | — | Server-side city, starting-location and airport autocomplete; never exposed to the browser |
+| `NOMINATIM_BASE_URL` | No | `https://nominatim.openstreetmap.org` | Reverse-geocode hotel locality labels; no key for the public service |
 | `OSRM_BASE_URL` | No | `https://router.project-osrm.org` | Server-side road-trip optimization and estimates; no key for the public pilot service |
 | `INTERNAL_API_TOKEN` | Yes | — | Shared secret between Next.js and FastAPI. **Must match the frontend value.** |
 | `STRIPE_SECRET_KEY` | Yes* | `sk_test_…` | Stripe key used for Checkout sessions and captures (*needed for payment/booking) |
 | `APP_BASE_URL` | No | `http://localhost:3001` | Public app URL Stripe returns to after payment |
 | `CORS_ORIGINS` | No | `http://localhost:3001` | Only used if a browser calls FastAPI directly |
 
-\* Required for plan generation / hotel search respectively. The server boots
-without them, but those features will return upstream errors.
+\* `GEOAPIFY_API_KEY` enables location autocomplete; `MODEL_API_KEY` and
+`HOTEL_API_KEY` are needed for plan generation and hotel search. The server
+boots without them, but affected features return explicit configuration errors.
 
 `backend/.env` is gitignored. Never commit it or paste its values into client-side
 code.
 
-The public Photon and OSRM defaults need no account or API key. They are
-best-effort community services and may throttle or be unavailable. To use
-compatible hosted or self-hosted services, set `PHOTON_BASE_URL` and
-`OSRM_BASE_URL` in `backend/.env` (base URLs only; the app adds the service
-paths). Restart FastAPI after changing them. Do not configure these in
-`.env.local` or expose provider credentials to the browser. The OSM directions
-link opens in the traveller's browser; Travio does not embed map tiles.
+Geoapify autocomplete requires `GEOAPIFY_API_KEY` in `backend/.env`; get a key
+from Geoapify and keep it server-side. Nominatim reverse geocoding and OSRM
+require no key for the public pilot endpoints and may throttle or be unavailable.
+Set `NOMINATIM_BASE_URL` and `OSRM_BASE_URL` in `backend/.env` to use compatible
+hosted or self-hosted services (base URLs only; the app adds the service paths).
+Restart FastAPI after changing settings. Do not configure provider credentials
+in `.env.local` or expose them to the browser. Location suggestions credit
+Geoapify and OpenStreetMap; the OSM directions link opens in the traveller's
+browser, and Travio does not embed map tiles.
 
 ### 3.2 Install and run
 
@@ -287,7 +292,7 @@ IMPLEMENTATION-PLAN-WITH-PYTHON.md  Build plan
 | `PYTHON_API_URL is not set.` | Root `.env.local` missing the key | Add it and restart `npm run dev` |
 | Plan generation fails with an upstream error | Bad/expired `MODEL_API_KEY`, quota hit | Check the backend log and provider dashboard |
 | Hotel search fails or returns nothing | Missing/invalid `HOTEL_API_KEY` | Use a LiteAPI/Nuitee key; sandbox keys start with `sand_` |
-| Route locations or route estimates are unavailable | Photon/OSRM service error or throttling | Retry later, or configure a compatible `PHOTON_BASE_URL` / `OSRM_BASE_URL` in `backend/.env` |
+| Location suggestions or route estimates are unavailable | Geoapify key/provider error, or OSRM service error/throttling | Check `GEOAPIFY_API_KEY`, retry later, or configure a compatible `OSRM_BASE_URL` in `backend/.env` |
 | Supabase read/write errors | `SUPABASE_URL` / `SUPABASE_KEY` wrong, or project paused | Verify the project is active and the key is valid |
 | `ModuleNotFoundError: app` | Started uvicorn without the project path | Prefix with `PYTHONPATH=.` from `backend/` |
 | Port already in use | Another process on 8000 or 3001 | Stop it, or use another port and update `PYTHON_API_URL` / the frontend URL accordingly |

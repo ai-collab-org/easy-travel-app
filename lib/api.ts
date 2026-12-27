@@ -25,6 +25,18 @@ export type PlansResult =
   | { ok: true; rows: PlanRow[] }
   | { ok: false; setting?: string; message?: string };
 
+export type PlaceSuggestion = {
+  placeId: string;
+  name: string;
+  address: string;
+  country: string | null;
+  admin1: string | null;
+  lat: number | null;
+  lon: number | null;
+  timezone: string | null;
+  source: "geoapify";
+};
+
 export async function fetchPlansServer(limit = 20): Promise<PlansResult> {
   const { base, token } = serverConfig();
   if (!base) return { ok: false, setting: "PYTHON_API_URL" };
@@ -128,6 +140,29 @@ export async function apiSearchRouteLocations(
       throw error;
     }
     return { ok: false, message: "Starting-location search is unavailable." };
+  }
+}
+
+export async function apiSearchPlaces(
+  query: string,
+  signal?: AbortSignal,
+): Promise<
+  | { ok: true; results: PlaceSuggestion[] }
+  | { ok: false; message: string }
+> {
+  try {
+    const res = await fetch(
+      `/api/backend/places?q=${encodeURIComponent(query)}`,
+      { signal },
+    );
+    if (!res.ok) return { ok: false, message: await readError(res) };
+    const json = (await res.json()) as { results?: PlaceSuggestion[] };
+    return { ok: true, results: json.results ?? [] };
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw error;
+    }
+    return { ok: false, message: "Destination search is unavailable." };
   }
 }
 
