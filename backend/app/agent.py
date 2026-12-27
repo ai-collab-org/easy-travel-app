@@ -11,7 +11,7 @@ from fastapi import HTTPException
 from .config import settings
 from .geo import geocode_place
 from .models import CreatePlanRequest, Plan, Weather
-from .nuitee import search_offers, search_places
+from .nuitee import search_offers, search_places as search_hotel_places
 from .plan_service import (
     _parse_json,
     preference_summary,
@@ -107,6 +107,23 @@ def _sse_payload(payload: dict) -> str:
 
 async def _noop(_: dict) -> None:
     return None
+
+
+async def _hotel_place_matches(name: str, address: str | None = None) -> list[dict]:
+    base = name.strip()
+    queries = [base]
+    if address and address.strip():
+        combined = f"{base}, {address.strip()}"
+        if combined.casefold() != base.casefold():
+            queries.append(combined)
+    for query in dict.fromkeys(query for query in queries if query):
+        try:
+            matches = await search_hotel_places(query)
+        except Exception:
+            continue
+        if matches:
+            return matches
+    return []
 
 
 async def _model_request(messages: list[dict], tools: list[dict] | None) -> dict:
@@ -205,16 +222,11 @@ async def run_agent(
                     }
                 )
             if not resolved.place_id:
-                try:
-                    matches = await search_places(
-                        f"{resolved.name}{', ' + resolved.address if resolved.address else ''}"
+                matches = await _hotel_place_matches(resolved.name, resolved.address)
+                if matches:
+                    resolved = resolved.model_copy(
+                        update={"place_id": matches[0]["placeId"]}
                     )
-                    if matches:
-                        resolved = resolved.model_copy(
-                            update={"place_id": matches[0]["placeId"]}
-                        )
-                except Exception:
-                    pass
             result = {
                 "ok": True,
                 "name": resolved.name,
@@ -252,14 +264,20 @@ async def run_agent(
                 return {"ok": False, "error": "Use the trip's exact start and end dates."}, "invalid dates"
             search_place = args.get("place")
             if search_place:
-                matches = await search_places(str(search_place))
+                matches = await _hotel_place_matches(str(search_place))
                 if not matches:
                     return {"ok": False, "error": f"Could not find that place: {search_place}"}, "place not found"
                 place_id = matches[0].get("placeId") or ""
                 place_label = str(matches[0].get("name") or search_place).strip()
             else:
-                place_id = req.place.place_id
-                place_label = req.place.name
+                place_id = resolved.place_id or req.place.place_id
+                place_label = resolved.name or req.place.name
+                if not place_id:
+                    matches = await _hotel_place_matches(place_label, resolved.address)
+                    if matches:
+                        place_id = matches[0].get("placeId") or ""
+                        if place_id:
+                            resolved = resolved.model_copy(update={"place_id": place_id})
             if not place_id:
                 return {"ok": False, "error": "No live hotel placeId is available for this destination."}, "no placeId"
             occupancies, _ = split_occupancies(req.adults, req.children_ages, req.rooms)

@@ -824,3 +824,11 @@ Destination suggestions previously favored supplier-specific place resolution an
 ## What I would tell the next person
 
 Geoapify suggestions are implemented for destinations, starting locations, airports, and venue lookups. Ensure `GEOAPIFY_API_KEY` is set in the backend environment, including production; the runtime key source was not verified. The focused provider tests and frontend checks pass. The full backend suite still has two OSRM mock URL failures unrelated to Geoapify.
+
+## Status per part — 27 Dec 2026 live hotel search placeId fix
+
+Root cause: Geoapify destination results return `placeId: ""`; the agent's `search_hotels` tool used `req.place.place_id` instead of the Nuitee id resolved by `resolve_place`, so the research trace failed with `no placeId`. The plan still stored `resolved.place_id`, which is why the later "Search hotels" button worked.
+  evidence: `curl "https://travio-app-steel.vercel.app/api/backend/places?q=Van"` -> results with `"placeId":""` and `"source":"geoapify"`; code at `backend/app/agent.py` previously read `req.place.place_id` in the `search_hotels` branch.
+
+Fix: `backend/app/agent.py` now resolves the Nuitee place id through a shared `_hotel_place_matches` helper (name first, then name + address) in both `resolve_place` and `search_hotels`; `search_hotels` reuses `resolved.place_id` and lazily resolves it when the model skips `resolve_place`, then persists it on the saved plan.
+  evidence: `PYTHONPATH=. .venv/bin/python -m pytest -q tests/test_agent_hotels.py` -> `2 passed in 0.15s`; full backend suite -> `80 passed, 2 failed` (same two pre-existing OSRM mock URL failures in `test_routing.py`); live Nuitee probe `_hotel_place_matches("Vancouver", "Vancouver, British Columbia, Canada")` -> `5 ChIJs0-p… Vancouver`.
