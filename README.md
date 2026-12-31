@@ -29,7 +29,7 @@ flowchart LR
 | Tool | Version used by this project | Notes |
 | --- | --- | --- |
 | Python | 3.12 (`backend/.python-version`) | FastAPI backend |
-| [uv](https://docs.astral.sh/uv/) | 0.8.x | Creates the backend virtualenv and installs packages |
+| [uv](https://docs.astral.sh/uv/) | 0.8.x or newer | Creates the backend virtualenv and installs packages |
 | Node.js + npm | Node 25 / npm 11 (any current LTS works) | Next.js frontend |
 | Supabase project | — | Stores the `plans` table |
 | LLM API key | DeepSeek by default | Any OpenAI-compatible endpoint works |
@@ -70,7 +70,7 @@ $env:PYTHONPATH = "."
 ### Terminal 2 — Next.js frontend (port 3001)
 
 ```bash
-npm install                 # first time only
+npm ci                      # first time; installs the lockfile exactly
 npm run dev -- --port 3001
 ```
 
@@ -174,13 +174,38 @@ NEXT_PUBLIC_HOTEL_SANDBOX=1
 | `INTERNAL_API_TOKEN` | Yes | Forwarded to FastAPI as `X-Internal-Token`; must match `backend/.env` |
 | `NEXT_PUBLIC_HOTEL_SANDBOX` | No | `1` (default) labels hotel results as sandbox; set `0` for live data |
 
-The Next.js process does **not** need Supabase, model or hotel keys. Those live
-only in `backend/.env`; `INTERNAL_API_TOKEN` is the only shared value.
+The Next.js process needs the Supabase project URL and **publishable** key for
+the standalone Google sign-in page. The publishable key is intended for browser
+use; never put a service-role or other secret key in a `NEXT_PUBLIC_` variable.
+Model and hotel keys remain server-side in `backend/.env`.
+
+| Variable | Required | Purpose |
+| --- | --- | --- |
+| `NEXT_PUBLIC_SUPABASE_URL` | For sign-in | Supabase project URL |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | For sign-in | Browser-safe Supabase publishable key |
+
+Google sign-in is standalone: it does not gate the planner or associate existing
+trips with an account. To enable it, configure the Google provider in Supabase
+Auth with the Google OAuth client ID and secret, and add
+`http://localhost:3001/auth/callback` to the Supabase redirect URL allowlist.
+For a deployed site, add its exact `/auth/callback` URL there too. Keep the
+Google client secret in Supabase, not in this app's frontend environment.
+
+### Profile database migration
+
+The registration form stores profile details in Supabase Auth metadata. To also
+create a private queryable profile row for both Google and email accounts, have
+the Supabase project owner apply
+[`supabase/migrations/20261213000000_create_private_profiles.sql`](./supabase/migrations/20261213000000_create_private_profiles.sql)
+through the project's approved migration workflow (or the Supabase SQL Editor).
+It backfills existing Auth users and adds a trigger for future accounts. RLS
+allows authenticated users to read only their own profile; anon receives no
+profile access. This does not change saved-trip ownership or policies.
 
 ### 4.2 Install and run
 
 ```bash
-npm install
+npm ci
 npm run dev -- --port 3001
 ```
 
@@ -306,9 +331,11 @@ Backend logs appear in the uvicorn terminal; Next.js logs appear in the
 ## 9. Security notes
 
 - `backend/.env` and root `.env.local` are gitignored. Keep them that way.
-- Model, hotel and Supabase keys are server-side only. They are never sent to the
-  browser; only Next.js and FastAPI read them.
+- Model and hotel keys and any Supabase secret/service-role key are server-side
+  only. The standalone Google sign-in page uses only the Supabase publishable
+  key, which is designed to be exposed in a browser.
 - `INTERNAL_API_TOKEN` is a service-to-service guard, not user authentication.
-  This pilot has no accounts or login.
+- Google sign-in is optional and does not protect planner routes or link trips to
+  user accounts.
 - Do not add `NEXT_PUBLIC_` prefixes to secrets; anything with that prefix is
   shipped to the browser.
