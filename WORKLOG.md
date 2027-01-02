@@ -282,3 +282,67 @@ Itinerary routes verification -> confirmed Photon autocomplete through the local
 26 Dec 2026 - Add server-side Geoapify autocomplete for destinations, origins, airports, and venue search; update docs and attribution -> focused backend pytest: 8 passed, 5 deselected; full backend pytest: 78 passed, 2 unrelated OSRM mock URL failures; `npm test`: 66 passed, 0 failed; typecheck clean; build compiled; browser width checks: scrollWidth 1425/1440 and 360/375; contrast `#5c6675` on white 5.81:1; `git diff --check` clean; stopped temporary servers and confirmed no listeners on 3001 or 8000.
 27 Dec 2026 - Fix agent hotel search with Geoapify empty placeId -> shared `_hotel_place_matches` resolves Nuitee placeId for both resolve_place and search_hotels; search_hotels uses resolved.place_id and resolves lazily -> `pytest -q tests/test_agent_hotels.py` 2 passed; full backend pytest 80 passed, 2 pre-existing test_routing failures; real Nuitee lookup for Vancouver returned 5 matches with placeId.
 27 Dec 2026 - Deployed hotel placeId fix to live site -> pushed 8e9ce94 to main, waited for Render redeploy, then live BFF `POST /api/backend/plans` for Vancouver -> HTTP 201, trace search_hotels ok "found 10 hotels in Vancouver", 10 offers; deleted two temporary test plans from Supabase.
+6 Dec 2026 — standalone Google SSO module and updated brief -> `git diff --check` -> exit 0, no whitespace errors; `/login` and `/auth/callback` use Supabase Google OAuth PKCE, with no plan/API policy changes.
+
+6 Dec 2026 — auth contrast audit -> `ruby -e 'f=->(h){v=h.delete("#").scan(/../).map{|x|x.to_i(16)/255.0}.map{|x|x<=0.04045 ? x/12.92 : ((x+0.055)/1.055)**2.4};v.zip([0.2126,0.7152,0.0722]).sum{|x,w|x*w}};[["#FFFFFF","#0B2A4A"],["#142033","#FFFFFF"],["#5C6675","#FFFFFF"],["#0B2A4A","#FFFFFF"],["#B42318","#FFFFFF"],["#5C6675","#F7F6F2"],["#0B2A4A","#E8EEF5"],["#5C6675","#E8EEF5"],["#FFFFFF","#071E36"]].each{|a,b|x,y=[f.call(a),f.call(b)].sort.reverse;puts "#{a} on #{b}: #{((x+0.05)/(y+0.05)).round(2)}:1"}'` -> white/navy 14.54:1; ink/white 16.35:1; muted/white 5.81:1; navy/white 14.54:1; danger/white 6.57:1; muted/paper 5.38:1; navy/tint 12.45:1; muted/tint 4.98:1; white/deep navy 16.83:1.
+
+6 Dec 2026 — validation and provider setup -> `npm ci` -> `/bin/bash: npm: command not found`; `command -v node npm pnpm yarn bun` -> all unavailable; `.env.local` absent and frontend Supabase variables unset. Build, test, screenshots and real Google OAuth remain unverified.
+
+6 Dec 2026 — isolated runtime setup -> Node v25.9.0 SHA-256 verification -> `e479f3c469d3d9303a44f00a8ea37a3788395d171bb8059c48a4bbbd2e371b59`; uv Python install -> Python 3.12.16.
+
+6 Dec 2026 — frontend dependencies -> `npm ci` -> 239 packages added, 240 audited, 7 moderate vulnerabilities reported; no automatic upgrades applied.
+
+6 Dec 2026 — backend dependencies -> `uv venv .venv --python 3.12` + `uv pip install -r requirements.txt` -> 33 packages installed; `.venv` ignored by `backend/.gitignore`.
+
+6 Dec 2026 — frontend checks -> `npm test` -> 47 passed, 0 failed; `npm run typecheck` -> exit 0; `npm run build` -> compiled successfully, routes include `/login` and `/auth/callback`.
+
+6 Dec 2026 — backend tests -> `PYTHONPATH=. .venv/bin/python -m pytest -q` -> 5 passed, 1 deprecation warning.
+
+6 Dec 2026 — README app run -> backend `uvicorn` on 8000 and Next.js on 3001 -> backend health `{"status":"ok"}`, frontend `/` 200, `/login` 200, BFF health 200.
+
+6 Dec 2026 — responsive login review -> browser screenshots at 1440×1000 and 375×812 -> h1 72px/40px, button 48px, no horizontal overflow or clipping observed; no visual changes needed.
+
+6 Dec 2026 — Google OAuth provider check -> Supabase authorize response -> `400 {"code":400,"error_code":"validation_failed","msg":"Unsupported provider: provider is not enabled"}`; successful OAuth remains blocked until provider setup in Supabase.
+
+6 Dec 2026 — README and report update -> `git diff --check` -> exit 0; `curl` recheck -> backend health `{"status":"ok"}`, frontend `/`, `/login`, and BFF health all `200`.
+
+6 Dec 2026 — manifest and secret hygiene -> `ruby -rjson -e 'manifest=JSON.parse(File.read("package.json")); abort "auth test missing from npm test" unless manifest.fetch("scripts").fetch("test").include?("tests/auth.test.ts"); puts "package.json: valid JSON; auth.test.ts included in test script"'` -> valid JSON; auth test is registered. Secret-pattern `rg` scan of the new auth code and `.env.example` -> no matches.
+
+6 Dec 2026 — email/password auth UI and registration -> `npm run build` -> compiled successfully; TypeScript finished; routes include `/login` and `/register`; `npm test` -> 49 pass, 0 fail; `npm run typecheck` -> exit 0.
+
+6 Dec 2026 — local app after auth build -> `curl` -> `/`, `/login`, `/register`, `/auth/callback` all `200`; `/api/backend/health` and backend `/health` both `{"status":"ok"}`.
+
+6 Dec 2026 — auth screen review -> browser screenshots at 1440×900 and 375×812 -> login and registration inspected; `clientWidth/scrollWidth` 1425/1425 desktop and 360/360 mobile; no horizontal overflow; mismatched passwords showed `Passwords do not match.` with 0 Supabase requests.
+
+6 Dec 2026 — diagnose sign-in callback -> browser opened `/auth/callback` directly and showed the missing-code message; clicking Google on `/login` and a Supabase authorize GET both returned HTTP 400 `Unsupported provider: provider is not enabled`; no application code change, provider setup requires the Supabase project owner.
+
+6 Dec 2026 — repair auth environment example -> removed callback-page text from `.env.example` -> auth variables are now valid assignment lines at the top; no non-assignment lines; `git diff --check` exited 0.
+
+13 Dec 2026 — post-login account control -> `npm test` -> 51 passed, 0 failed; `npm run typecheck` -> exit 0; mocked email and Google PKCE browser flows -> home redirect, profile name, sign-out restores “Sign in”; 375/1440 px screenshots inspected, no overflow.
+
+13 Dec 2026 — isolated production build -> `NEXT_BUILD_DIST_DIR=.next-auth-verify npm run build` -> compiled successfully; TypeScript finished; routes `/`, `/auth/callback`, `/login`, `/register`; temporary output removed and original Next/TypeScript config restored.
+
+13 Dec 2026 — final test/typecheck rerun -> `npm test` -> 51 passed, 0 failed; `npm run typecheck` -> exit 0.
+
+13 Dec 2026 — local app check -> `curl` -> planner/login/registration HTTP 200; BFF health `{"status":"ok"}`; opened `http://localhost:3001/`.
+
+13 Dec 2026 — final whitespace validation -> `git diff --check` -> exit 0.
+
+13 Dec 2026 — registration profile fields -> `npm test` -> 53 passed, 0 failed; `npm run typecheck` -> exit 0; optional profile fields and required first/last names mapped to Supabase Auth metadata.
+
+13 Dec 2026 — mocked account registration -> browser request intercepted at `/auth/v1/signup` -> 1 request; metadata contained `first_name`, `middle_name`, `last_name`, `full_name`, `gender`, `date_of_birth`, `address`; confirmation message shown; no real account created.
+
+13 Dec 2026 — registration responsive check -> browser at 375/1440 px -> mobile one column, desktop two columns, no horizontal overflow, minimum control height 48 px.
+
+13 Dec 2026 — registration production build -> `NEXT_BUILD_DIST_DIR=.next-auth-verify npm run build` -> compiled successfully; TypeScript finished; `/register` prerendered; temporary output and config changes removed.
+
+13 Dec 2026 — final verification -> `npm test` -> 53 passed, 0 failed; `npm run typecheck` -> exit 0; `git diff --check` -> exit 0.
+
+13 Dec 2026 — local app restarted per README -> `npm run dev -- --port 3001` -> ready in 420 ms; `curl` -> `/register` and `/` HTTP 200; registration page opened and read in browser.
+
+13 Dec 2026 — private profile migration prepared -> reviewed `supabase/migrations/20261213000000_create_private_profiles.sql` -> creates profile table, own-row authenticated SELECT RLS, Auth insert trigger for Google/email metadata, and idempotent backfill; database application not run because this is an existing project.
+
+13 Dec 2026 — migration tooling availability -> `command -v psql; command -v supabase; command -v docker` -> no local PostgreSQL/Supabase/Docker commands found; live migration remains with the project owner.
+
+13 Dec 2026 — final profile-migration change check -> `npm test` -> 53 passed, 0 failed; `git diff --check` -> exit 0; migration file present; live migration intentionally not applied.
+31 Dec 2026 — rebase feat/login-module onto origin/main -> resolved package/docs conflicts, preserved both feature sets, renumbered auth requirements and implementation phases to avoid collisions -> `npm test` 73 passed, `npm run typecheck` exit 0, `npm run build` compiled successfully, `git diff --check` exit 0.

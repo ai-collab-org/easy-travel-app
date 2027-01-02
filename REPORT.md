@@ -834,3 +834,254 @@ Fix: `backend/app/agent.py` now resolves the Nuitee place id through a shared `_
   evidence: `PYTHONPATH=. .venv/bin/python -m pytest -q tests/test_agent_hotels.py` -> `2 passed in 0.15s`; full backend suite -> `80 passed, 2 failed` (same two pre-existing OSRM mock URL failures in `test_routing.py`); live Nuitee probe `_hotel_place_matches("Vancouver", "Vancouver, British Columbia, Canada")` -> `5 ChIJs0-p… Vancouver`.
 
 Live verification (27 Dec 2026): after Render auto-deployed commit `8e9ce94`, `POST https://travio-app-steel.vercel.app/api/backend/plans` with Geoapify Vancouver (`placeId: ""`) -> HTTP 201, trace `[('resolve_place','ok','resolved Vancouver'), ('get_weather','ok','weather for 1 days'), ('search_hotels','ok','found 10 hotels in Vancouver')]`, 10 offers. Both temporary verification plans (`2e99a6f3-...`, `4fe47728-...`) were deleted from Supabase `plans` after the check.
+## 6 Dec 2026 — standalone Google SSO module and README local run
+
+## Status per part
+
+**README setup and local configuration:** DONE
+  evidence: verified Node v25.9.0 archive SHA-256 `e479f3c469d3d9303a44f00a8ea37a3788395d171bb8059c48a4bbbd2e371b59`; `npm ci` → 239 packages added; uv installed Python 3.12.16 and backend requirements (33 packages). Ignored `.env.local` and `backend/.env` created with user-provided Supabase values and a matching generated internal token; values were not printed.
+
+**Frontend validation:** DONE
+  evidence: `npm test` → 47 passed, 0 failed; `npm run typecheck` → exit 0; `npm run build` → compiled successfully, TypeScript finished, `/login` and `/auth/callback` generated.
+
+**Backend validation:** DONE
+  evidence: `PYTHONPATH=. .venv/bin/python -m pytest -q` → 5 passed, 1 upstream deprecation warning.
+
+**Local services:** DONE
+  evidence: `curl` → backend `/health` `{"status":"ok"}`; frontend `/` `200`; `/login` `200`; BFF `/api/backend/health` `200`.
+
+**Responsive visual review:** DONE
+  evidence: browser screenshots inspected at 1440×1000 and 375×812. Playwright measurements: desktop heading 72px and document width 1425px; mobile heading 40px, document width 360px (within 375px viewport), Google button 48px high. Neither view had horizontal overflow or clipped content; no visual correction was needed.
+
+**Google OAuth provider:** BLOCKED
+  evidence: browser reached Supabase authorization and received `{"code":400,"error_code":"validation_failed","msg":"Unsupported provider: provider is not enabled"}`. This confirms the project URL/key were accepted far enough to reach Auth, but Google is not enabled in the Supabase project. No successful sign-in is claimed.
+
+**Contrast:** DONE
+  evidence: Ruby WCAG contrast calculation → white/navy 14.54:1; ink/white 16.35:1; muted/white 5.81:1; navy/white 14.54:1; danger/white 6.57:1; muted/paper 5.38:1; navy/tint 12.45:1; muted/tint 4.98:1; white/deep navy 16.83:1.
+
+## What broke and how I fixed it
+
+- Node/npm were initially unavailable. Downloaded Node into the session tools directory, checked its SHA-256 against official release metadata, and put that binary directory on `PATH` for npm commands. The first direct npm invocation failed because its launcher could not locate `node`; the corrected invocation succeeded.
+- The README's old frontend environment/security text contradicted the new standalone sign-in module. Updated it with the public Supabase variables, Google provider/redirect setup, server-only secret guidance, and exact-lockfile `npm ci` instructions. Updated the uv version note to include newer compatible releases.
+- Supabase Google Auth is not enabled. The app and local configuration are running, but actual OAuth remains blocked on enabling the provider and allowing the local callback URL in Supabase Auth.
+- `npm ci` reported 7 moderate dependency vulnerabilities. No automatic dependency upgrades were applied because that is outside this setup task.
+
+## Claims ledger
+
+| Claim | Evidence |
+|---|---|
+| Google sign-in uses PKCE and a fixed callback path | `npm test` → “Google sign-in uses the fixed callback and PKCE” passed; source in `lib/supabase-browser.ts`, `components/GoogleLogin.tsx`, and `components/AuthCallback.tsx` |
+| Planner access remains independent of sign-in | Browser page states planner remains available without logging in; implementation did not change backend auth or database policies |
+| Frontend and backend checks pass | `npm test` → 47/47; `npm run typecheck` and `npm run build` → success; backend pytest → 5 passed |
+| App is running locally | HTTP probes → backend health JSON, frontend `/` 200, `/login` 200, BFF health 200 |
+| Login is responsive at the checked sizes | Browser screenshots and measurements at 1440×1000 and 375×812 recorded above |
+| Google OAuth succeeds | **BLOCKED** — Supabase returned `Unsupported provider: provider is not enabled` |
+| Local secrets are tracked or exposed in logs | `git check-ignore -v .env.local backend/.env` → both ignored; configuration values were not printed |
+
+## What I would tell the next person
+
+Open [http://localhost:3001](http://localhost:3001) for the planner or [http://localhost:3001/login](http://localhost:3001/login) for the optional sign-in. To complete Google SSO, enable the Google provider in Supabase Auth and allow `http://localhost:3001/auth/callback`; keep the Google client secret in Supabase. Then retry sign-in and sign-out. The login remains standalone and does not make saved trips private or associate them with an account. Plan generation and hotel search also need their respective provider keys, which were not supplied for this run. The final worktree also showed `AGENTS.md` modified; I did not edit it.
+
+## 6 Dec 2026 — email/password sign-in and registration
+
+## Status per part
+
+**Email sign-in and registration UI:** DONE
+  evidence: browser snapshots show email/password sign-in at `/login` and registration at `/register`, with links between them and the Google option retained.
+
+**Auth validation and password handling:** DONE
+  evidence: `npm test` → 49 tests, 49 pass, 0 fail; source search shows `signInWithPassword` and `signUp` call Supabase Auth, while Travio does not implement its own password storage.
+
+**Production build:** DONE
+  evidence: `npm run build` → compiled successfully; TypeScript finished; route list includes `/login` and `/register`.
+
+**Local app:** DONE
+  evidence: HTTP checks → `/`, `/login`, `/register`, `/auth/callback` all `200`; `/api/backend/health` and backend `/health` both returned `{"status":"ok"}`.
+
+**Responsive review:** DONE
+  evidence: login and registration screenshots inspected at 1440×900 and 375×812. `documentElement.clientWidth` matched `scrollWidth` at both viewports (1425/1425 and 360/360; the browser reserves 15px for its scrollbar). No horizontal overflow or clipped fields observed.
+
+**Live registration and confirmation email:** BLOCKED
+  evidence: no real registration was submitted. A password-mismatch test showed `Passwords do not match.` and captured 0 requests to Supabase; no account was created and no email was sent.
+
+## What broke and how I fixed it
+
+No auth-specific build or test failures occurred. Passwords are handled by Supabase Auth (`signInWithPassword` / `signUp`); Travio does not store reversible or app-owned password data. Live registration was intentionally not attempted because a valid submission would create a cloud account and may send email.
+
+BLOCKED: Live registration and confirmation-email delivery
+  Tried:      browser registration with mismatched passwords; captured 0 Supabase requests
+  Got:        `Passwords do not match.`; no account or email created
+  Wall:       a valid registration would create a cloud account and may send confirmation email
+  To unblock: Have the Supabase project owner confirm Email Auth and the `/auth/callback` URL allowlist, then approve a test signup using a controlled mailbox.
+
+## Claims ledger
+
+| Claim | Proof |
+|---|---|
+| Email/password login and new-user registration are available | Browser page snapshots at `/login` and `/register` |
+| Supabase Auth handles passwords; Travio does not store them | `rg` search in `components/LoginOptions.tsx` and `components/EmailRegistration.tsx` → `signInWithPassword` and `signUp` |
+| Mismatched passwords are rejected before reaching Supabase | Browser test → `Passwords do not match.`, 0 Supabase requests |
+| Auth tests, typecheck, and production build pass | `npm test` → 49/49; `npm run typecheck` → exit 0; `npm run build` → compiled successfully |
+| Local app and API are available | `curl` → planner/login/register/callback `200`; BFF and backend health `{"status":"ok"}` |
+| Google SSO succeeds | **BLOCKED** — previous Supabase authorization returned `Unsupported provider: provider is not enabled` |
+| A real email account can register and confirm | **UNVERIFIED** — no real account was created and no confirmation email was sent |
+
+## What I would tell the next person
+
+The local app is running at [http://localhost:3001](http://localhost:3001); email login is at [http://localhost:3001/login](http://localhost:3001/login), and registration is at [http://localhost:3001/register](http://localhost:3001/register). Supabase Auth manages password hashes; do not add a separate password column. Before testing a real registration, have the project owner confirm email sign-up and the local callback URL are configured. Google sign-in still requires the owner to enable its provider.
+
+## 6 Dec 2026 — Google sign-in callback diagnosis
+
+## Status per part
+
+**Callback page handling:** DONE
+  evidence: opening `http://localhost:3001/auth/callback` without OAuth query parameters displays “The sign-in callback did not include an authorization code.” The callback is an endpoint for Supabase's redirect, not a page to open directly.
+
+**Google OAuth sign-in:** BLOCKED
+  evidence: clicking “Continue with Google” on `/login` reached Supabase, which returned HTTP 400: `{"code":400,"error_code":"validation_failed","msg":"Unsupported provider: provider is not enabled"}`. A direct Supabase authorize GET returned the same response.
+
+## What broke and how I fixed it
+
+The callback message is the result of reaching `/auth/callback` without an authorization code. The actual Google sign-in blocker is that Google Auth is disabled for this Supabase project. No application code was changed; masking or bypassing the provider error would not complete sign-in. I also removed the copied callback-page text from `.env.example`, which had been prefixed to its variable assignments.
+
+BLOCKED: Google OAuth sign-in
+  Tried:      clicked “Continue with Google” at `http://localhost:3001/login`
+  Got:        HTTP 400 `{"code":400,"error_code":"validation_failed","msg":"Unsupported provider: provider is not enabled"}`
+  Wall:       Google sign-in is disabled in the Supabase project's Auth provider settings; those settings require project-owner access.
+  To unblock: In the Supabase Dashboard, enable Google under Authentication → Sign In / Providers, configure the Google OAuth client ID and secret there, and allow `http://localhost:3001/auth/callback` as a redirect URL. Then retry sign-in from `/login`.
+
+## Claims ledger
+
+| Claim | Proof |
+|---|---|
+| `/login` and `/auth/callback` are reachable locally | `curl` → both routes returned HTTP 200 |
+| Directly opening the callback without a code shows the reported message | integrated browser opened `/auth/callback` → “The sign-in callback did not include an authorization code.” |
+| Google provider configuration is the current sign-in blocker | integrated browser Google-button click and direct authorize GET → HTTP 400 `Unsupported provider: provider is not enabled` |
+| `.env.example` is a usable environment template | `grep -nEv '^[A-Za-z_][A-Za-z0-9_]*=' .env.example` → no matches; Supabase variables are at lines 1–2; `git diff --check` → exit 0 |
+| A Google sign-in completed | **BLOCKED** — provider is disabled; no session was created |
+
+## What I would tell the next person
+
+Do not open `/auth/callback` directly; start at [http://localhost:3001/login](http://localhost:3001/login). Before Google sign-in can succeed, the Supabase project owner must enable Google Auth and allow `http://localhost:3001/auth/callback`. After that, retry from `/login`; the callback error alone is not evidence that the callback code exchange is broken.
+
+## 13 Dec 2026 — post-login planner account control
+
+## Status per part
+
+**Email and Google callback navigation:** DONE LOCALLY
+  evidence: mocked email flow and a mocked Google PKCE return both landed at `/`; the callback displayed the profile name.
+
+**Planner account control:** DONE LOCALLY
+  evidence: browser check showed the profile name and local sign-out restored “Sign in.” Sign-out failures render an accessible error in the component; a mocked failure was not separately exercised.
+
+**Responsive header:** DONE LOCALLY
+  evidence: inspected screenshots at 375 px and 1440 px; no horizontal overflow. A long name is ellipsized on mobile and shown in full on desktop.
+
+**Tests, typecheck and production build:** DONE
+  evidence: `npm test` → 51 passed, 0 failed; `npm run typecheck` → exit 0; `NEXT_BUILD_DIST_DIR=.next-auth-verify npm run build` → compiled successfully, TypeScript finished, routes `/`, `/auth/callback`, `/login`, `/register`.
+
+**Local app:** DONE
+  evidence: `curl` → planner, login and registration HTTP 200; BFF health `{"status":"ok"}`; opened `http://localhost:3001/`.
+
+**Live Google OAuth after this change:** UNVERIFIED
+  evidence: the callback was exercised with a mocked PKCE exchange; live OAuth was not repeated. The member previously reported successful Google sign-in after configuring Supabase and Google Cloud.
+
+## What broke and how I fixed it
+
+The first mocked email browser flow exposed competing redirects from the submit handler and an auth-state listener. Removed the redundant listener redirect; the submit handler handles successful email sign-in, while the existing-session check handles users reopening `/login`. The exact mocked email flow then passed.
+
+## Claims ledger
+
+| Claim | Proof |
+|---|---|
+| Email sign-in returns to the planner and displays the profile name | Mocked email browser flow |
+| Google PKCE callback returns to the planner and displays the profile name | Initiated mocked OAuth, then completed the callback/token exchange |
+| Sign-out returns the header to its signed-out state | Mocked browser check → “Sign in” restored |
+| Sign-out errors are visible instead of clearing the apparent session | `components/AccountControl.tsx` retains the user and renders the failure with `role="alert"`; browser failure case not separately exercised |
+| Profile label prefers `full_name`, then `name`, then email | `npm test` → 51 passed, including profile name and fallback cases |
+| Typecheck and production build pass | `npm run typecheck` → exit 0; isolated `npm run build` → compiled successfully |
+| Header has no horizontal overflow at 375 px and 1440 px | Inspected screenshots at both viewport widths |
+| Sign-in changes plan ownership or API authorization | No; this change only affects navigation and header session display |
+| Live Google OAuth was repeated after this UI change | **UNVERIFIED** — mocked PKCE callback passed; member had already reported live sign-in success |
+
+## What I would tell the next person
+
+The header displays the Supabase profile name (`full_name`, then `name`) when present, otherwise the email. At 375 px a long name is intentionally ellipsized to prevent overflow. Authentication remains optional; saved trips and API access were not made private or user-scoped. The local callback flow was mocked for this change; repeat live Google OAuth only if provider settings or callback behavior changes.
+
+## 13 Dec 2026 — registration profile details
+
+## Status per part
+
+**Registration fields:** DONE LOCALLY
+  evidence: `/register` now collects first, middle and last name, gender, date of birth and address. Only first and last name are required; the other profile fields are optional. Gender options are Male, Female and Other.
+
+**Validation and Supabase Auth metadata:** DONE LOCALLY
+  evidence: `npm test` → 53 passed, 0 failed; missing first/last names, unsupported gender, malformed dates and future dates are rejected. A valid mocked signup sent the structured profile fields and composed `full_name` in one intercepted request.
+
+**Responsive layout:** DONE LOCALLY
+  evidence: browser checks at 375 px and 1440 px → one column on mobile, two columns on desktop, no horizontal overflow, minimum control height 48 px. Screenshots were inspected at both widths.
+
+**Typecheck and production build:** DONE
+  evidence: `npm run typecheck` → exit 0; `NEXT_BUILD_DIST_DIR=.next-auth-verify npm run build` → compiled successfully, TypeScript finished, `/register` prerendered.
+
+**Local app:** DONE
+  evidence: `npm run dev -- --port 3001` → ready in 420 ms; `curl` → `/register` and `/` HTTP 200; `/register` opened and read in the browser.
+
+**Live account creation:** UNVERIFIED
+  evidence: signup was mocked and intercepted so no Supabase account was created and no confirmation email was sent.
+
+## What broke and how I fixed it
+
+The first mobile layout check found two columns at 375 px because the responsive override had landed outside the media query. Moved it into the existing mobile breakpoint and rechecked: 375 px is one column with no overflow. The first browser submission script also matched both password labels; reran it using an exact label, and the mocked Auth request then passed.
+
+## Claims ledger
+
+| Claim | Proof |
+|---|---|
+| First and last names are required; middle name, gender, DOB and address are optional | `/register` labels and `emailRegistrationSchema`; `npm test` |
+| Gender choices are Male, Female and Other | `/register` select options and browser accessibility snapshot |
+| Invalid/future DOBs and unsupported gender are rejected | `npm test` → registration validation cases |
+| Signup sends structured profile values and a composed display name | Mocked browser signup → intercepted request metadata; 1 request, expected metadata keys |
+| Blank optional fields are omitted from Auth metadata | `npm test` → metadata helper returns only first, last and full name when optional values are empty |
+| 375 px and 1440 px layouts do not overflow | Browser measurement → `noHorizontalOverflow: true` at both widths; inspected screenshots |
+| No real account or confirmation email was created | Auth endpoint was intercepted by the browser mock; live signup remains unverified |
+| Planner trip access/ownership changed | No; this work only adds registration metadata and keeps the existing anonymous trip behavior |
+
+## What I would tell the next person
+
+At this point in the work, profile details were stored with the Supabase Auth user as metadata and no profile table had been requested. The follow-on Q48 decision now has a migration source in the section below; it is not yet applied to the hosted project. No phone number or other unnecessary field was added. Do not describe the planner's trips as private or user-owned.
+
+## 13 Dec 2026 — private profile rows for all Auth users
+
+## Status per part
+
+**Migration source:** DONE LOCALLY
+  evidence: [20261213000000_create_private_profiles.sql](./supabase/migrations/20261213000000_create_private_profiles.sql) creates `public.profiles`, an Auth insert trigger for Google/email users, an existing-user backfill and RLS that grants authenticated users read access to their own row only. Anonymous access and trip policies are unchanged.
+
+**Live Supabase schema and RLS checks:** BLOCKED
+  evidence: no live migration was run; `command -v psql`, `command -v supabase` and `command -v docker` returned no executable paths. The current Supabase project was not accessed.
+
+## What broke and how I fixed it
+
+No application-code failure. The project does not have local PostgreSQL/Supabase migration tooling, and this worktree is connected to an existing Supabase project. Per the project operating boundary, I did not apply schema changes to that existing project. The migration is ready for its owner to apply.
+
+BLOCKED: Applying the profile migration to the existing Supabase project
+  Tried:      `command -v psql; command -v supabase; command -v docker`
+  Got:        no executable paths printed
+  Wall:       this is an existing Supabase project; no local migration tool is installed, and I did not connect to or alter the hosted database
+  To unblock: The Supabase project owner should review and apply `supabase/migrations/20261213000000_create_private_profiles.sql` through the approved Supabase migration workflow or SQL Editor, then verify own-row RLS for two authenticated users and anon.
+
+## Claims ledger
+
+| Claim | Proof |
+|---|---|
+| Migration source includes an `auth.users` trigger that creates rows from Auth metadata | `supabase/migrations/20261213000000_create_private_profiles.sql` |
+| Existing Auth accounts are backfilled | The migration selects current `auth.users` into `public.profiles` with `ON CONFLICT DO NOTHING` |
+| Profiles are restricted to authenticated own-row reads in the migration | Migration revokes anon/authenticated table privileges, grants authenticated `SELECT`, enables RLS, and checks `auth.uid() = id` |
+| The migration is active in the hosted database | **UNVERIFIED** — it was not applied |
+| Google and email account profile creation works against Supabase | **UNVERIFIED** — trigger source covers both; no live auth/database integration was run |
+| Saved-trip ownership/access changed | No; the migration does not alter `plans` |
+
+## What I would tell the next person
+
+Apply the prepared migration in the existing Supabase project before expecting queryable profile rows. It creates profiles for existing Auth users and new users regardless of provider, but grants only authenticated SELECT on the matching user's row; it does not add a profile editor. Do not claim the live database is migrated until the owner applies it and verifies RLS. The separate public `plans` table remains under its existing anonymous policies.

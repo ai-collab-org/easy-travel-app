@@ -1,6 +1,6 @@
 # IMPLEMENTATION-PLAN — Easy Travel AI Agent App
 
-**Status:** DRAFT · Written 26 Nov 2026 · Updated 1 Dec 2026 · Sources: `PRD.md` (Rev 11) and `TECH-STACK.md` (v5).
+**Status:** DRAFT · Written 26 Nov 2026 · Updated 31 Dec 2026 · Sources: `PRD.md` (Rev 21) and `TECH-STACK.md`.
 
 > **Current implementation plan:** the app uses the split Next.js + FastAPI architecture. Continue in [`IMPLEMENTATION-PLAN-WITH-PYTHON.md`](./IMPLEMENTATION-PLAN-WITH-PYTHON.md), which includes the itinerary-routing phase; this document preserves earlier implementation history.
 
@@ -17,6 +17,15 @@ This document answers one question: **in what order, and what is demonstrable at
 > **Amendment, 15 Dec 2026 — Phase I, agentic refinement loop.** The member asked for an agentic loop in the search result/build itinerary: a chatbot-style section in the plan result panel takes natural-language input and refines or changes the plan, including day-to-day activity changes relative to the selected hotel (or a new hotel choice). Decisions: PRD Q49–Q50. Design: `TECH-STACK.md` §3.21. Phase I is Step 29 onward.
 
 > **Amendment, 19 Dec 2026 — Phase J, multi-hotel selection through chat.** The member confirmed designs for the 19 Dec multiple-hotels amendment: chat-discovered offers must appear in the **Hotels** section grouped by place/day with Select & verify, while the chat reply names the found hotels and points to that section; each day row shows its hotel by name (or "not selected yet") and lets the traveller change it among searched offers/selected stays, with persistence and route recomputation; refinements preserve selected hotels, prior offers (merged/deduplicated) and unchanged day assignments. A fresh load/refresh keeps the zero state, but it must not hide offers from a refinement in the active session. Decisions: PRD Q51–Q56. Design: `TECH-STACK.md` §3.23. Phase J is Steps 33–36 (built after Phase I).
+> **Amendment, 31 Dec 2026 — Phase K, standalone Google SSO.** The member requested an optional Google login module and selected standalone scope. Add Supabase Auth OAuth with PKCE, a fixed callback route, account/session display, sign-out and a visible entry point; do not gate the planner or change anonymous plan access. Decision: PRD Q58; design: `TECH-STACK.md` §3.6. Live OAuth requires Google/Supabase provider setup and frontend public Supabase configuration.
+
+> **Amendment, 31 Dec 2026 — Phase L, email/password authentication.** Add email/password sign-in to `/login` and registration at `/register` through Supabase Auth. Passwords must remain under Supabase Auth's managed password hashing; do not add a password table or store reversibly encrypted passwords. Preserve standalone scope and the planner's current anonymous access. Decision: PRD Q59.
+
+> **Amendment, 31 Dec 2026 — Phase M, post-login planner account control.** The member confirmed Google sign-in now succeeds and requested a return to the planner after authentication, with a signed-in account indicator and sign-out action in the planner header. Show the provider profile name when available, otherwise email. Implement the same navigation and header state for email/password sign-in; preserve optional auth and anonymous trip access. Decision: PRD Q60; design: `TECH-STACK.md` §3.6.
+
+> **Amendment, 31 Dec 2026 — Phase N, registration profile details.** Add the requested first, middle and last name, gender, date-of-birth and address fields to `/register`; only first and last names are required. Gender choices are Male, Female and Other. Save details to Supabase Auth user metadata. Decision: PRD Q61; design: `TECH-STACK.md` §3.6. Phase O later adds a private profile row for every Auth user.
+
+> **Amendment, 31 Dec 2026 — Phase O, private profile rows for all Auth users.** The member approved an app-queryable `public.profiles` table for email and Google accounts. Add an Auth-user insert trigger, backfill existing users and enforce per-user RLS. Keep plans anonymous and do not expose profile data to anon. The migration is prepared in the repository; the existing Supabase project has not been modified. Decision: PRD Q62; design: `TECH-STACK.md` §§3.5–3.6.
 
 **The order in one line:** deploy something, then lock the input, then lock the output shape, then make it real, then protect it, then let people take it away, then polish, then prove it. The two unknowns that could invalidate everything (can a real plan be produced, and are the labels actually enforced) are retired by **Step 4**, before export, polish, or any audit is built on top.
 
@@ -46,7 +55,7 @@ This document answers one question: **in what order, and what is demonstrable at
 | 9 | Polish at 375 and 1440 | A page that looks deliberate on both | 45 min | Do this once the behaviour is right, not before |
 | 10 | Audits, screenshots, report | The final live URL + `REPORT.md` | 35 min | Proof, not features |
 
-**Total: ~380 minutes** for Steps 1–10, **plus ~325 minutes for Phase D (Steps 11–16)**, **~190 minutes for Phase E (Steps 17–20)**, **~40 minutes for Phase F (Step 21)** and **~90 minutes for Phase G (Steps 22–23)**. If you have three hours, stop after Phase A — that is a working product; Phase D is the hotel addition, Phase E is photos plus the second download format, Phase F is currency plus the neutral download buttons, and Phase G is daily-currency figures plus the nightly budget range.
+**Total: ~380 minutes** for Steps 1–10, plus Phases D–J (Steps 11–36) and optional-auth Phases K–O (Steps 37–41). If you have three hours, stop after Phase A — that is a working product; later phases add hotels, photos and exports, currency and budget controls, booking, refinements, multi-hotel stays and optional standalone authentication.
 
 ---
 
@@ -465,6 +474,123 @@ This document answers one question: **in what order, and what is demonstrable at
 - Re-run backend `pytest`, frontend tests/typecheck/build; screenshots at 1440 and 375 px.
 
 **See:** the phone flow demonstrates two hotels selected for one trip discovered through chat, with per-day assignment and routes, and a refresh returning to the zero state.
+## Phase K — standalone Google SSO (added 31 Dec 2026)
+
+**Boundary:** this phase adds an optional identity flow only. The planner and plan APIs remain usable without login, and this phase does not assign plan ownership or alter database policies.
+
+### Step 37 — Google OAuth login module (~45 min)
+
+**Build:** use the existing Supabase JS dependency for Google OAuth with PKCE; add `/login` with sign-in, current-session display and sign-out; exchange the callback code at a fixed `/auth/callback`; add a visible sign-in link in the planner header. Show a clear configuration error when public Supabase settings are absent. Keep provider secrets in Supabase, never in the browser or repository. Keep the module explicit that plans are not user-isolated.
+
+**See:** signed out, the planner works and `/login` offers "Continue with Google"; Google returns through `/auth/callback`, then the planner header identifies the account and offers sign-out (the header interaction is implemented in Step 39).
+
+**Verify:** `npm test`, `npm run typecheck`, `npm run build`; check 375 px and 1440 px screenshots and contrast; with configured provider credentials, complete a real Google sign-in and sign-out. Until those external settings exist, report the OAuth end-to-end check as `UNVERIFIED` and identify the exact setup needed.
+
+**Retires:** the absence of an app-level sign-in module. It does not retire anonymous plan access or make it private.
+
+**Phase K exit criteria:**
+- [ ] Login is optional and the planner remains usable signed out.
+- [ ] Google OAuth uses PKCE and a fixed callback path; provider secrets stay in Supabase.
+- [ ] The user can see the authenticated account and sign out.
+- [ ] The login screen states that saved plans are not user-isolated.
+- [ ] 375 px and 1440 px views, contrast and controls are checked.
+- [ ] Build and tests pass; live OAuth is verified only after provider setup.
+
+---
+
+## Phase L — email/password authentication (added 31 Dec 2026)
+
+**Boundary:** this is another optional Supabase Auth method. It does not gate the planner, assign plan ownership or change the anonymous plan policies. Passwords are never stored by Travio.
+
+### Step 38 — Email sign-in and account registration (~45 min)
+
+**Build:** add a labelled email/password form beside Google on `/login`; add `/register` with email, password and password confirmation. Use Supabase Auth `signInWithPassword` and `signUp`; send email-confirmation redirects through the existing `/auth/callback`; display distinct confirmation-required and signed-in outcomes. Validate required email/password and matching confirmation; set browser autocomplete appropriately and avoid logging credentials. Supabase Auth manages password hashing and credential storage. No custom password table, encryption, or account-to-plan migration.
+
+**See:** at 375 px and 1440 px, email sign-in and account-creation forms are readable and keyboard-operable. A mismatched confirmation is rejected before an Auth request. With mocked Auth responses, sign-in success, provider error, signup requiring confirmation and signup with an active session each show the correct state. The Google option remains present.
+
+**Verify:** focused tests assert the Supabase Auth calls, fixed callback URL and that mismatched confirmation never calls signup; `npm test`, `npm run typecheck`, `npm run build`; inspect `/login` and `/register` at both viewports. Do not create a real test account or send an email without the member's approval. Verify live email confirmation only after the project owner enables email auth and allows the callback URL.
+
+**Retires:** email/password access for users who cannot use Google, without changing saved-trip access.
+
+**Phase L exit criteria:**
+- [ ] Email/password sign-in and registration use Supabase Auth only.
+- [ ] Password confirmation mismatch is rejected and no password is logged or written to app tables.
+- [ ] Email confirmation returns to the fixed callback and shows a clear next step.
+- [ ] Google sign-in remains available and the planner remains usable signed out.
+- [ ] `/login` and `/register` work at 375 px and 1440 px with keyboard-accessible labels and controls.
+- [ ] Tests, typecheck and build pass; live email confirmation is only claimed after actual project setup.
+
+---
+
+## Phase M — post-login planner account control (added 31 Dec 2026)
+
+**Boundary:** this improves navigation and session visibility only. Sign-in remains optional; saved plans remain anonymous and public under the existing access model.
+
+### Step 39 — Return to planner with a signed-in account control (~35 min)
+
+**Build:** after successful Google OAuth callback or email/password sign-in, navigate to `/` rather than leaving the user on the account-status screen. Add a client-side account control to the planner header: signed in, show a person/account icon, the provider profile name when available (otherwise email) and a sign-out button; signed out, show the existing sign-in link. Subscribe to Supabase Auth state so the header updates after local sign-out, and surface sign-out failures without silently clearing the apparent session. Do not change plans, API access, RLS or account ownership.
+
+**See:** complete Google sign-in, land on the planner, and see the Google profile name plus sign-out. Email/password sign-in follows the same path; if no profile name exists, show the account email. Sign out and see the sign-in link return. The planner remains usable both ways; the header fits at 375 px and desktop.
+
+**Verify:** focused tests cover the callback destination and email sign-in redirect; browser checks cover signed-out/signed-in header state, sign-out success and error, and 375 px overflow. Run `npm test`, `npm run typecheck`, `npm run build`; do not repeat external OAuth unless needed to verify the callback.
+
+**Retires:** the sign-in page as the only place where account state is visible.
+
+**Phase M exit criteria:**
+- [x] Successful Google and email/password sign-in return to `/`.
+- [x] The planner header shows the profile name when available (email fallback) and offers sign-out.
+- [x] Successful sign-out restores the sign-in link; an error remains visible.
+- [x] No plan ownership or API access behavior changes.
+- [x] Header works at 375 px and desktop; tests, typecheck and build pass.
+
+---
+
+## Phase N — registration profile details (added 31 Dec 2026)
+
+**Boundary:** collect only the fields requested for an optional account profile. Supabase Auth remains the account and metadata store; do not change planner access, plan ownership or password handling.
+
+### Step 40 — Add profile details to account registration (~30 min)
+
+**Build:** add first, middle and last name, gender, DOB and address to `/register`. Require only first and last name; keep middle name, gender, DOB and address optional. Gender options are Male, Female and Other. Validate trimmed names, the selected gender and a real DOB that is not in the future; submit the fields as Supabase Auth user metadata, omit blank optional values and compose `full_name` for the planner header. Do not add an extra phone field. *(At the time of this step, profile values were stored only in Auth metadata; Phase O adds a separate private profile row.)*
+
+**See:** the registration page explains which details are optional; all fields are labelled and keyboard-operable. At 375 px the form is one column without horizontal overflow; at desktop it uses the existing auth card. Invalid or missing required values are rejected before the Auth request; a valid mocked request contains the expected metadata.
+
+**Verify:** add focused tests for required names, optional fields, gender values, date validation and metadata shape; run `npm test`, `npm run typecheck`, `npm run build`; inspect `/register` at 375 px and desktop. Do not create a real account or send a confirmation email without the member's approval.
+
+**Retires:** the email registration form's lack of the requested account profile details.
+
+**Phase N exit criteria:**
+- [x] First and last names are required; middle name, gender, DOB and address are optional.
+- [x] Gender has exactly the requested Male/Female/Other choices.
+- [x] Invalid DOBs, future DOBs and missing required names are rejected before Supabase Auth is called.
+- [x] Valid profile details are submitted as Auth metadata; the header still uses the composed full name.
+- [x] No extra fields or change to plan access/ownership.
+- [x] Registration remains usable at 375 px and desktop; tests, typecheck and build pass.
+
+---
+
+## Phase O — private profile rows for all Auth users (added 31 Dec 2026)
+
+**Boundary:** create one profile row for every Supabase Auth user, including both Google and email accounts. Profile rows are private to the matching authenticated user. Do not change anonymous plan access or copy passwords.
+
+### Step 41 — Create and protect Supabase profile rows (~30 min)
+
+**Build:** add a versioned Supabase migration that creates `public.profiles` linked to `auth.users`, copies profile metadata with a `SECURITY DEFINER` insert trigger, backfills existing users, and enables RLS with an authenticated `SELECT` policy requiring `auth.uid() = id`. Revoke anon access; grant no direct client insert/update/delete. Validate email first/last names at the Auth trigger boundary too. Keep trips and their policies untouched. The migration source is complete; applying it is an owner action because the Supabase project already exists.
+
+**See:** after the project owner applies the migration, a newly registered email user and a newly created Google user each have exactly one profile row. Existing Auth users have a row as well. Each signed-in user can read only their own row; anon cannot read profiles.
+
+**Verify:** review the SQL migration, apply it through the owner-controlled Supabase migration workflow, and verify row counts/provider rows without printing profile PII. Test read policies as two authenticated users and anon, and confirm plan policies are unchanged. The migration is prepared locally; live database application and RLS verification require the existing project owner.
+
+**Retires:** Auth metadata being the only queryable app profile representation for each account.
+
+**Phase O exit criteria:**
+- [x] A migration creates a profile row linked by the Auth user ID.
+- [x] The Auth insert trigger covers Google and email account creation; existing users are backfilled.
+- [x] RLS permits only own-row reads for authenticated users; anon has no grants/policies.
+- [x] The database does not store passwords in the profile row and trips remain unchanged.
+- [ ] Migration applied to Supabase; verify both providers, existing-account backfill and own-row RLS against the live database.
+
+---
 
 ## Decisions most expensive to reverse, and where they happen
 
@@ -481,6 +607,7 @@ This document answers one question: **in what order, and what is demonstrable at
 | **One shared formatter, two documents** | 18 / 19 | Excel and PDF must agree on every label and day. Duplicating layout logic would let the two files drift and break metric 19. |
 | **PDF is server-rendered from plan JSON** | 18 | Moving to a browser print or an external service would change the route, the bundle and the failure model; the current path is one in-memory function. |
 | **Download is the only artifact** | 7 | Superseded by D21 for storage; the download remains the portable artifact and is rebuilt around the selected hotel in Steps 15, 18 and 19. |
+| **Login does not gate plan access** | 24 | SSO is an optional standalone identity flow. Per-user trip privacy requires a separate backend/RLS design and migration. |
 
 The rule that puts them in this order: **the earlier a decision is made, the fewer things sit on top of it.** Steps 1–4, 14, 17 and 18 carry every irreversible choice the product has.
 
@@ -549,6 +676,11 @@ The member asked for the whole working app in one instruction, so the per-step p
 | 21 Currency + button states | **DONE** | INR/CAD/AUD/EUR rates and INR prebook verified; INR UI showed ₹91,439; buttons ghost → selected |
 | 22 Daily currency | **DONE** | INR plan showed ₹3,500/₹4,000 per day labelled INR; Excel header `INR`; PDF `INR 3,500` |
 | 23 Budget range + badge | **DONE** | ₹22,000–₹26,000 showed 3 in range / 7 outside, badge on Hôtel Malte, show-all revealed 10, no-match showed 3 nearest and no badge |
+| 24 Standalone Google SSO | **DONE; PROVIDER CONFIGURED** | Local tests/build passed; member reports successful Google sign-in after completing Supabase/Google setup on 13 Dec |
+| 25 Email/password auth | **DONE LOCALLY** | `npm test` 49/49, typecheck/build clean; password confirmation mismatch prevented Supabase request |
+| 26 Post-login account control | **DONE LOCALLY** | Email and mocked Google PKCE flows return home; profile name, sign-out, mobile/desktop checks; tests/typecheck/build pass |
+| 27 Registration profile details | **DONE LOCALLY** | Names, optional gender/DOB/address; validated and stored as Auth metadata; 53 tests, responsive checks and isolated build pass |
+| 28 Private profile rows | **MIGRATION READY; LIVE APPLY PENDING** | Supabase migration creates/backfills profiles and applies own-row RLS; existing project not modified |
 
 Also not built from the stack: Tailwind (the repo's own CSS is used), `@playwright/test`, rate limiting, the `gen_error` table, and the `place_cache` table. Each is recorded in `REPORT.md`. **Phases D, E, F and G are built and running locally; nothing is deployed.**
 

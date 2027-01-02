@@ -1,6 +1,7 @@
 import HomeClient from "@/components/HomeClient";
 import StatePanel from "@/components/StatePanel";
 import Logo from "@/components/Logo";
+import AccountControl from "@/components/AccountControl";
 import { fetchPlansServer } from "@/lib/api";
 import { resolveScreen, type PlanRow } from "@/lib/screen";
 
@@ -32,6 +33,7 @@ export default async function Home() {
             <a href="#hotels">Hotels</a>
             <a href="#downloads">Downloads</a>
           </nav>
+          <AccountControl />
           <span className="header-note">Live hotels · Excel & PDF</span>
         </div>
       </header>

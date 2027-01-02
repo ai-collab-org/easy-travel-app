@@ -1,6 +1,6 @@
 # TECH-STACK — Easy Travel AI Agent App
 
-**Status:** DRAFT, v5 · Written 26 November 2026 · Updated 2 December 2026 · Inputs: `PRD.md` (Rev 11) and **100 users**.
+**Status:** DRAFT, v11 · Written 26 November 2026 · Updated 13 December 2026 · Inputs: `PRD.md` (Rev 19) and **100 users**.
 
 > **Architecture superseded:** the split Next.js + FastAPI design and current routing amendment are documented in [`TECH-STACK-WITH-PYTHON.md`](./TECH-STACK-WITH-PYTHON.md). Use that file for implementation; this document preserves earlier design history.
 
@@ -23,6 +23,16 @@ This document answers one question: **what do we build it with, and why that?** 
 
 > **Amendment, 1 Dec 2026 (photos and dual download).** Two additive capabilities: (1) a photo gallery per hotel and per selected room, with an in-page viewer; (2) the plan downloads as either Excel or PDF. PDF is generated server-side with **`pdf-lib`**, a pure-JS library, in the same route pattern as the Excel export; no headless browser is involved. Photos are displayed from Nuitee's public URLs and are never rehosted; the PDF embeds exactly one hotel image, fetched server-side, with a labelled placeholder on failure. §3.11 becomes "documents", §3.20 is the new gallery section, and §9 records the photo-detail test. PRD Q27–Q33.
 
+> **Amendment, 6 Dec 2026 (standalone Google SSO).** PRD Q58 adds an optional Google OAuth PKCE flow through Supabase Auth at `/login`, with a fixed `/auth/callback`, session display and sign-out. The planner and plan APIs remain public under their existing access model; the new session does not imply per-user plan ownership or authorization. The Google client secret stays in Supabase's provider settings, while only the existing public Supabase URL and publishable key are used by the browser.
+
+> **Amendment, 6 Dec 2026 (email/password authentication).** PRD Q59 adds email/password sign-in on `/login` and registration on `/register`, using Supabase Auth's browser SDK. Supabase Auth owns password hashing and account records; Travio never creates a password table or stores raw/reversibly encrypted passwords. Email-confirmation flow returns through the existing fixed callback; the planner and anonymous plan policies remain unchanged.
+
+> **Amendment, 13 Dec 2026 (post-login planner account control).** PRD Q60 changes successful Google and email sign-in navigation to `/`. A client-side header control reads the current Supabase session, displays an account icon and provider-supplied profile name when available (account email fallback), and offers sign-out; when signed out it shows the sign-in link. Sign-out clears the session and restores the signed-out state. No plan ownership or API authorization is added.
+
+> **Amendment, 13 Dec 2026 (registration profile details).** PRD Q61 extends `/register` with required first/last name and optional middle name, gender (Male/Female/Other), date of birth and address. The browser validates the fields and submits them as Supabase Auth user metadata; `full_name` is composed for the existing header label. At that step, no profile table or extra fields were added; Q62 below subsequently adds the profile table. Plan ownership is unchanged.
+
+> **Amendment, 13 Dec 2026 (private profiles for both Auth methods).** PRD Q62 adds `public.profiles`, linked to `auth.users`. A restricted `auth.users` insert trigger creates a profile for Google or email accounts from available Auth metadata; the migration backfills existing users. RLS allows authenticated users to read only their own row; anonymous access and plan policies are unchanged. The migration is present locally but has not been applied to the existing Supabase project.
+
 > **The weather collision is resolved by the revised Q7.** The free weather source forecasts **16 days**; the PRD allows trips starting up to **two years** out. Under the revised Q7 the app no longer refuses those trips: it generates the plan and marks the days without live weather as unavailable. §7.1 describes the behaviour and the three rules that keep the gap honest. **No paid weather plan is needed for the PRD as written.**
 
 **Verified or not.** Every vendor limit quoted here was read from the vendor's own page on 26 Nov 2026 and the page is named in §9. Anything I could not verify is marked `UNVERIFIED`.
@@ -42,7 +52,7 @@ The stack that follows is therefore chosen for the cheapest thing that works, no
 | # | Constraint (from the PRD) | What it rules out |
 |---|---|---|
 | C1 | **100 users**, not "web scale" | Queues, Redis, read replicas, a worker fleet, Kubernetes, CDN tuning, multi-region |
-| C2 | **One screen. No accounts. Plans stored anonymously** (Q1, Q4 as amended) | Authentication, user tables, sessions, file storage; the plans list is anonymous |
+| C2 | **Planner needs no login; optional standalone Google or email/password Auth. Plans stored anonymously** (Q1, Q4, Q58–Q60) | Required authentication, user-owned plans, file storage; the plans list remains anonymous |
 | C3 | **Two live integrations: weather and hotels** (Q2 as amended) | A third live source (flights, routing, events); an aggregation layer beyond these two |
 | C4 | **Structured plan**: per day, meals, travel time, one non-hotel figure in the plan currency, prose; one selected hotel per trip (Q5, Q8b, Q20, Q36) | A free-text prompt with no schema — the output must be machine-checked |
 | C5 | **≤ 1 month, one destination** (Q5, Q6, Q9) | Streaming, background jobs, chunked generation |
@@ -58,7 +68,8 @@ The stack that follows is therefore chosen for the cheapest thing that works, no
 
 ```mermaid
 flowchart LR
-  B[Browser<br/>one screen] -->|GET /api/locations?q=| N[Next.js on Vercel]
+  B[Browser<br/>planner + optional login] -->|GET /api/locations?q=| N[Next.js on Vercel]
+  B -->|Google OAuth PKCE| AU[Supabase Auth]
   B -->|POST itinerary server action| N
   B -->|POST /api/hotels/search| N
   B -->|GET /api/hotels/photos| N
@@ -136,13 +147,14 @@ Each entry is: **choice → the constraint that forced it → what I rejected an
 ### 3.5 Database — Supabase Postgres, one project
 
 - **Forced by:** C7 (one project) and D21 (plans are stored so they survive a refresh). Beyond that, only three things need to survive between requests: a place cache, rate-limit counters, and a minimal error log.
-- **What is in it — one live table plus the caches still planned:**
+- **What is in it — one live application table, one profile migration prepared locally, plus the caches still planned:**
   - `plans` — **live** (16 rows after the 1 Dec build, including member-created plans): id, created_at, place, country, lat, lon, timezone, start_date, end_date, preference, source, plan, place_id, adults, children_ages, rooms, purpose, preferences (jsonb), nationality, **currency** (USD/INR/CAD/AUD/EUR), hotel (jsonb). Phase G added nullable `budget_min` and `budget_max` (per night, all rooms, plan currency) and migrated the plan JSON key `costUSD` to `cost`; both are live. RLS on, four anon policies plus grants (D21). The 1 Dec migration was applied; existing rows took safe defaults and kept their legacy `preference` text. `hotel` stores the chosen offer snapshot including supplier IDs, which are never rendered in the app or the downloads.
+  - `profiles` — migration prepared at `supabase/migrations/20261213000000_create_private_profiles.sql`, **not yet applied**. One row per `auth.users.id`, with available name, gender, DOB and address metadata. A `SECURITY DEFINER` insert trigger supports both Google and email account creation; a backfill covers existing users. RLS and authenticated-only `SELECT` grant each user access only to their own row; anonymous users have no grants or policies. No password is copied.
   - `place_cache` (planned) — `placeId`, display name, formatted address, resolved lat/lon/timezone. Makes the type-ahead instant and separates the Nuitee `placeId` from the weather coordinates (A26).
   - `bookings` (added 10 Dec 2026, Q44) — prebookId, bookingId, booking status, the traveller's guest details (holder plus one guest entry per room, the same details), the price and currency, and the booking timestamps. Guest details are collected only for the booking form.
   - `rate_limit` (planned) — hashed IP, window start, count; now also counts hotel searches (see 3.14).
   - `gen_error` (planned) — timestamp, error class, stage (`weather` / `model` / `schema` / `labels` / `hotels` / `prebook`). **No offer ID, no place, no dates, no party, no plan.** A hotel outage is logged as a **warning**, not an error, because it does not stop the itinerary.
-- **Access:** the browser reads and writes `plans` with the publishable key (D21). Everything else — caches, counters, errors — is server-only via the service role, and RLS is on with no policies for those tables. The Nuitee key is **never** in the browser.
+- **Access:** the browser reads and writes `plans` with the publishable key (D21). After the profile migration is applied, the browser can read only its signed-in user's `profiles` row under RLS; creation is by the Auth trigger. Everything else — caches, counters, errors — is server-only via the service role, and RLS is on with no policies for those tables. The Nuitee key is **never** in the browser.
 - **Rejected:**
   - **No database at all** — already reversed by D21; plans must survive refresh.
   - **Storing live offers** — a stale price is a false price (C9); only the chosen snapshot is stored.
@@ -153,14 +165,18 @@ Each entry is: **choice → the constraint that forced it → what I rejected an
 - **Dev vs prod on one project:** `supabase start` runs the stack locally in Docker; the single hosted project is production; migrations are the only bridge. The two-project allowance stays unused.
 - **MVP → production:** no schema change beyond the additive 1 Dec migration. A plan upgrade removes the pause (§5).
 
-### 3.6 Authentication — none, and that is the design
+### 3.6 Authentication — optional standalone Google and email/password
 
-- **Forced by:** Q1 (the traveler) and Q4 (download only, nothing stored). There is no user record, no session, and nothing to protect per person.
-- **Rejected:**
-  - **Supabase Auth** — it would create a user table, an email flow and a privacy surface for a product that never needs to know who you are. It is the classic "we might need it later".
-  - **Anonymous sessions** — same cost, no benefit.
-- **The only auth-like concerns left:** protecting the model budget (rate limiting, §3.14) and protecting the admin surface (the Supabase dashboard, which is the member's login, not the app's).
-- **MVP → production:** no change. **If history or sharing is ever added, this is the largest change in the document — see §4 and §8.**
+- **Forced by:** Q58–Q62. The planner remains usable without signing in; the login module is an optional identity flow and does not protect plans or API routes.
+- **Choice:** Supabase Auth with the existing `@supabase/supabase-js` browser dependency. Google OAuth uses PKCE; email/password uses `signInWithPassword` and `signUp`. The fixed `/auth/callback` exchanges returned PKCE codes for a session; email signup can require a confirmation email and uses that same callback.
+- **Post-login navigation and header:** successful Google callback and email sign-in navigate to `/`. A client-side header control subscribes to Supabase Auth state, displays an account icon and the profile name from `user_metadata.full_name` or `user_metadata.name` when available (otherwise the signed-in email), and provides a sign-out button; signed out, it displays the sign-in link. Sign-out clears the local Supabase session and returns the header to the signed-out state. The control is presentation only, not an authorization boundary.
+- **Registration profile:** `/register` requires trimmed first and last names; middle name, gender (`Male`, `Female`, `Other`), ISO date of birth and address are optional. Validate the date and reject future DOBs. Submit these values as Supabase Auth user metadata, composing `full_name` from the name fields for header display; omit blank optional values.
+- **Profile row for both providers:** the migration trigger copies available `raw_user_meta_data` into `public.profiles` on `auth.users` insert; this covers email signup and Google OAuth users. Existing Auth users are backfilled once. The browser receives authenticated `SELECT` only, with an RLS `auth.uid() = id` policy; there is no anon policy or direct client insert. New email users' required first/last names are enforced in the trigger too. User metadata is input data, never an authorization boundary.
+- **Password storage:** Supabase Auth verifies passwords and stores password hashes in its managed auth records. Travio never writes passwords to the `plans` table, a custom user table, logs or URLs; it does not encrypt passwords reversibly.
+- **Configuration:** set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` for the frontend; enable Google/email providers as needed, store only the Google OAuth client ID/secret in Supabase, set the Supabase Site URL and allow the local/deployed `/auth/callback` URLs. The Google client secret is never sent to or stored in the browser.
+- **Important boundary:** this session is not an authorization boundary. Existing plan APIs and anonymous database policies are unchanged, and the login page states that saved plans are not user-isolated. Do not describe the app as protected by sign-in.
+- **Rejected:** gating the planner, changing plan ownership/RLS, storing passwords in profiles, or exposing profiles to anon; account authentication remains standalone.
+- **MVP → production:** no change unless the member later asks to make plans private; that separate change must add owner-aware backend authorization and RLS before claiming per-user access.
 
 ### 3.7 File storage — none
 
@@ -257,7 +273,7 @@ Each entry is: **choice → the constraint that forced it → what I rejected an
 ### 3.15 Secrets — environment variables only, and almost none exist
 
 - **Forced by:** the operating rule that keys never reach the browser.
-- **The complete set:** `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (public by design — D21), `MODEL_API_KEY`, `MODEL_ID`, `MODEL_BASE_URL`, **`HOTEL_API_KEY`**, **`HOTEL_API_BASE_URL`** (default `https://api.liteapi.travel/v3.0`), and, when the planned guardrail lands, `SUPABASE_SERVICE_ROLE_KEY` and `RATE_LIMIT_SALT`. `WEATHER_API_KEY` only if Open-Meteo is monetised, the own-gateway keys for Q44: `STRIPE_SECRET_KEY` (server-only) and `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` (public by design), and the Composio key for Q45: `COMPOSIO_API_KEY` (server-only; the Gmail connector must remain enabled).
+- **The complete set:** `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (public by design — D21, also used by browser Auth), `MODEL_API_KEY`, `MODEL_ID`, `MODEL_BASE_URL`, **`HOTEL_API_KEY`**, **`HOTEL_API_BASE_URL`** (default `https://api.liteapi.travel/v3.0`), and, when the planned guardrail lands, `SUPABASE_SERVICE_ROLE_KEY` and `RATE_LIMIT_SALT`. `WEATHER_API_KEY` only if Open-Meteo is monetised; the own-gateway keys: `STRIPE_SECRET_KEY` (server-only) and `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` (public by design); and the Composio key `COMPOSIO_API_KEY` (server-only; the Gmail connector must remain enabled). The Google OAuth client ID and secret are configured in Supabase Auth, not app environment variables. User passwords are sent over HTTPS to Supabase Auth and are never app environment variables.
 - **Server-only:** `HOTEL_API_KEY` is read by route handlers and never prefixed `NEXT_PUBLIC_`; the browser calls our routes, not Nuitee.
 - **Rejected:** any key in client code, any key in a commit, any key in a URL.
 - **MVP → production:** values change, names do not; sandbox→live is one value.
@@ -276,6 +292,7 @@ Each entry is: **choice → the constraint that forced it → what I rejected an
 - **Forced by:** the PRD's metrics are testable assertions (16 bad submissions, 20-trip audits, 100 % labelling, the labelled weather gap, the generic message on generation failure), and the operating rules require a test that would fail if the feature were wrong.
 - **What gets a unit test:** date bounds (incl. checkout = end + 1), the three Zod schemas, the occupancy splitter (adults/children/rooms and the 5-room/9-guest limits), the offer ranking, the per-night average, the photo URL policy and caps, the caption fallback, the label post-check, the xlsx row builder, and the PDF page/label builder (parse the produced bytes and assert page count, key strings and the photo placeholder).
 - **What gets an end-to-end test:** one real trip at 375 px and 1440 px, the bad-submission set from metric 4 (incl. missing child age, 6 rooms, 10 guests), the hotel list rendering from a recorded sandbox response, selecting an offer and verifying a price from a mocked prebook, a forced rates outage producing a labelled "hotels unavailable" state while the plan still renders, a forced prebook price change showing the new price, the photo gallery and dialog (open, next/prev, Esc, focus return, alt text, 44 px controls at 375 px), both downloads producing openable files with every label, a forced weather failure producing a **labelled plan**, and a forced generation failure showing the exact generic string.
+- **Auth verification:** use mocked Auth responses for password registration/sign-in, successful redirects, callback handling, header session states and sign-out; with Supabase email enabled, exercise confirmation without persisting a password in app tables. Test the header at 375 px and desktop width. Google OAuth requires its provider setup; do not treat mocked calls as proof of live provider configuration.
 - **One live smoke test, not part of `npm test`:** `node scripts/hotel-smoke.mjs` hits the sandbox places → hotels → rates → details → prebook path and prints counts, prices and photo counts. It is manual because it spends vendor calls and depends on inventory for a date; its output goes into `WORKLOG.md`.
 - **No booking test existed, deliberately** — there was no booking code (C10). *(Superseded 10 Dec by Q44: a booking test exists.)*
 - **Why not Vitest:** the repo's `test` script already points the built-in runner at a TypeScript file (`node --test lib/board.test.ts`), so the zero-dependency runner is the natural fit; `@playwright/test` is added because `playwright-core` alone ships no test runner.
@@ -383,7 +400,7 @@ Each entry is: **choice → the constraint that forced it → what I rejected an
 | Hosting | Vercel Hobby | Vercel Pro, $20/mo | **config** |
 | Server functions | Route handlers, 300 s cap | same | none |
 | Database | Supabase Free | Supabase Pro, $25/mo (removes pause, adds backups) | **config** |
-| Auth | none | none expected | none |
+| Auth | Optional Google OAuth PKCE and email/password, standalone | same | **config** (Supabase providers, email confirmation and redirect allowlist) |
 | Storage | none | none expected | none |
 | Model | one mini-tier model | a different model ID | **config** (+ re-test prompts) |
 | Weather | Open-Meteo free, 16-day forecast; later days labelled unavailable | paid plan + key **if monetised** | **config** |
@@ -399,7 +416,7 @@ Each entry is: **choice → the constraint that forced it → what I rejected an
 
 **The rewrites, which are the ones that matter:**
 
-1. **Adding identity and stored plans** (history, "my trips", sharing, "email me my plan"). This needs a users table, a plans table, retention and deletion rules, RLS policies, a list screen, and a new meaning for the download button. Additive in code, but it changes the shape of the product and the PRD's §5. **This is the rewrite §8 is about.**
+1. **Adding per-user ownership to stored plans** (private history, sharing, "email me my plan"). A standalone Supabase Auth session now exists, but does not establish plan ownership. Private plans still require an owner column, authenticated backend verification, owner-aware RLS policies, retention/deletion rules and a migration decision for the existing anonymous rows.
 2. **Moving generation off the request path** (background job + polling). Only if a generation ever exceeds 300 s — with one model call for ≤ 31 days it will not, and the fix is a shorter trip cap, not a queue.
 3. **Replacing the location model** (curated destinations instead of search). Touches the input, the hotel `placeId`, the weather mapping and every stored plan.
 4. **Adding booking/payment** — guest PII, a payment provider, supplier booking calls, cancellations, refunds, PCI scope, and a legal surface. Deliberately excluded (C10, Q22); this would be a new product, not a feature.
@@ -511,7 +528,7 @@ No gallery is stored, cropped or rehosted: the browser loads Nuitee's public URL
 **The original answer was "stateless: no identity, no stored plans". That has already been reversed (D21, 26 Nov).** Plans are stored anonymously in one `plans` table and the previous plan survives a regenerate. What remains expensive is **identity**, not storage:
 
 - Every saved plan is anonymous. There is no way for a traveller to claim "my trips", share a plan, or synchronise between devices, because there is no user record to attach it to.
-- Adding identity later means a users table, linking or backfilling anonymous plans, retention and deletion rules, RLS policies, and a history screen. The stored plans themselves survive; the ownership does not.
+- The standalone Google sign-in is implemented, but stored plans remain anonymous. Adding private "my trips" later means linking authenticated identities to backend requests, owner-aware RLS, retention/deletion rules, and deciding what happens to existing rows.
 - The hotel snapshot adds a second reason to want identity: "the hotel I verified last week" cannot follow a traveller to another device.
 
 At 100 users, adding identity later is roughly one to two weeks of code, and the anonymous plans can be adopted with a token in the URL if done early. Deciding against it is acceptable; deciding against it **implicitly** is what costs.
